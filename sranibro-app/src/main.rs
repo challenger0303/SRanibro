@@ -96,6 +96,27 @@ fn main() {
             sranibro_rs::device::vpe_hid::run();
             return;
         }
+        #[cfg(windows)]
+        Some("steamvr-autostart") => {
+            let result = match std::env::args().nth(2).as_deref() {
+                Some("on") => sranibro_rs::vr_research_overlay::set_autostart(true),
+                Some("off") => sranibro_rs::vr_research_overlay::set_autostart(false),
+                _ => Err("usage: steamvr-autostart on|off".into()),
+            };
+            if let Err(error) = result {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        #[cfg(windows)]
+        Some("steamvr-watch") => {
+            if let Err(error) = sranibro_rs::vr_research_overlay::wait_for_quit() {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+            return;
+        }
         Some("mlcheck") => {
             run_mlcheck(std::env::args().nth(2));
             return;
