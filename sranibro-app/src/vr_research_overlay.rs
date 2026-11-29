@@ -1310,7 +1310,7 @@ mod windows_impl {
     }
 
     pub fn set_autostart(enabled: bool) -> Result<(), String> {
-        let manifest = crate::config::base_dir().join("sranibro.vrmanifest");
+        let manifest = crate::config::base_dir().join(format!("{}.vrmanifest", super::steamvr_app_stem()));
         if enabled {
             let exe = std::env::current_exe()
                 .map_err(|error| format!("Could not locate SRanibro.exe: {error}"))?;
@@ -1318,7 +1318,7 @@ mod windows_impl {
                 .map_err(|error| format!("Could not write {}: {error}", manifest.display()))?;
         }
         let path = CString::new(manifest.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
-        let key = CString::new(super::STEAMVR_APP_KEY).unwrap();
+        let key = CString::new(super::steamvr_app_key()).unwrap();
         unsafe {
             // Background, not Utility: Utility starts vrserver, and Steam then launches full SteamVR.
             let session = Session::open(VR_APPLICATION_BACKGROUND)?.map_err(|error| match error {
@@ -1353,10 +1353,8 @@ mod windows_impl {
             let session = loop {
                 match Session::open(VR_APPLICATION_BACKGROUND)? {
                     Ok(session) => break session,
-                    Err(VR_INIT_NO_SERVER_FOR_BACKGROUND_APP) => {
-                        std::thread::sleep(Duration::from_secs(5))
-                    }
-                    Err(error) => return Err(format!("OpenVR initialization error {error}")),
+                    // 121 (not running) and transient startup codes alike: keep waiting.
+                    Err(_) => std::thread::sleep(Duration::from_secs(5)),
                 }
             };
             let system = session.table(c"FnTable:IVRSystem_026")?;
@@ -1470,18 +1468,28 @@ mod windows_impl {
     }
 }
 
-const STEAMVR_APP_KEY: &str = "sranibro.app";
+/// Per build (psvr2, xr5, ...) so side-by-side installs don't overwrite each other's SteamVR registration.
+#[cfg(any(windows, test))]
+fn steamvr_app_stem() -> &'static str {
+    crate::config::config_file_name().trim_end_matches(".toml")
+}
+
+#[cfg(any(windows, test))]
+fn steamvr_app_key() -> String {
+    format!("{}.app", steamvr_app_stem())
+}
 
 /// Windows paths cannot contain control characters, so only `\` and `"` need escaping.
 #[cfg(any(windows, test))]
 fn manifest_json(exe: &std::path::Path) -> String {
     let exe = exe.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+    let key = steamvr_app_key();
     format!(
         r#"{{
   "source": "builtin",
   "applications": [
     {{
-      "app_key": "{STEAMVR_APP_KEY}",
+      "app_key": "{key}",
       "launch_type": "binary",
       "binary_path_windows": "{exe}",
       "is_dashboard_overlay": true,
@@ -1502,7 +1510,7 @@ mod steamvr_manifest_tests {
     fn manifest_json_escapes_windows_path() {
         let json = super::manifest_json(std::path::Path::new(r#"C:\My Apps\SR "x"\SRanibro.exe"#));
         assert!(json.contains(r#""binary_path_windows": "C:\\My Apps\\SR \"x\"\\SRanibro.exe","#));
-        assert!(json.contains(r#""app_key": "sranibro.app""#));
+        assert!(json.contains(&format!(r#""app_key": "{}""#, super::steamvr_app_key())));
         assert!(json.contains(r#""is_dashboard_overlay": true"#));
     }
 }

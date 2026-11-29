@@ -2361,7 +2361,7 @@ struct App {
     gaze_residual_window_elevated: bool,
     vr_research_overlay: VrResearchOverlay,
     #[cfg(windows)]
-    steamvr_autostart_job: Option<(std::process::Child, bool)>,
+    steamvr_autostart_job: Option<std::process::Child>,
     #[cfg(windows)]
     steamvr_watch: Option<SteamVrWatch>,
     #[cfg(windows)]
@@ -17139,13 +17139,12 @@ impl App {
                         "steamvr-autostart",
                         if enabled { "on" } else { "off" },
                     ]) {
-                        Ok(child) => self.steamvr_autostart_job = Some((child, enabled)),
+                        Ok(child) => self.steamvr_autostart_job = Some(child),
                         Err(error) => {
                             self.config.ui.steamvr_autostart = !enabled;
                             self.steamvr_msg = Some((error, ERR));
                         }
                     }
-                    self.save_steamvr_settings();
                 }
                 if ui
                     .checkbox(
@@ -17371,9 +17370,10 @@ impl App {
 
     #[cfg(windows)]
     fn poll_steamvr(&mut self, ctx: &egui::Context) {
-        if let Some((child, enabled)) = &mut self.steamvr_autostart_job {
-            let enabled = *enabled;
+        if let Some(child) = &mut self.steamvr_autostart_job {
             if let Some(result) = finished_helper(child) {
+                // The checkbox is disabled while the job runs, so the config still holds the requested value.
+                let enabled = self.config.ui.steamvr_autostart;
                 self.steamvr_autostart_job = None;
                 match result {
                     Ok(()) => {
@@ -17384,12 +17384,15 @@ impl App {
                                 "SRanibro removed from SteamVR startup".into()
                             },
                             OK,
-                        ))
+                        ));
+                        // Saved only after SteamVR confirms, so a save error is not hidden by the OK message.
+                        self.save_steamvr_settings();
                     }
                     Err(error) => {
                         self.config.ui.steamvr_autostart = !enabled;
-                        self.steamvr_msg = Some((error, ERR));
+                        // Another save during the job may have written the requested value.
                         self.save_steamvr_settings();
+                        self.steamvr_msg = Some((error, ERR));
                     }
                 }
             }

@@ -835,6 +835,17 @@ fn load_net() -> Option<sranibro_rs::ml::eye_net::EyeNet> {
 
 #[cfg(any(windows, target_os = "linux"))]
 fn run_ui_mode() {
+    // SteamVR auto-launch starts a second copy if one is already open; two copies fight over the cameras and config.
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::{Foundation::{GetLastError, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS}, System::Threading::CreateMutexW};
+        let name: Vec<u16> = format!("Local\\{}\0", sranibro_rs::config::config_file_name()).encode_utf16().collect();
+        CreateMutexW(std::ptr::null(), 0, name.as_ptr()); // never closed: held until the process exits
+        // ACCESS_DENIED: the existing copy runs elevated.
+        if matches!(GetLastError(), ERROR_ALREADY_EXISTS | ERROR_ACCESS_DENIED) {
+            return;
+        }
+    }
     sranibro_rs::logcap::init();
     let (cfg, _) = Config::load(&sranibro_rs::config::config_path());
     if let Err(e) = sranibro_rs::ui::run_ui_from_config(cfg) {
