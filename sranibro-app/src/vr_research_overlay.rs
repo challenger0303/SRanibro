@@ -1233,7 +1233,6 @@ mod windows_impl {
     }
 
     const VR_APPLICATION_BACKGROUND: i32 = 3;
-    const VR_APPLICATION_UTILITY: i32 = 4;
     const VR_INIT_NO_SERVER_FOR_BACKGROUND_APP: i32 = 121;
     const VR_APPLICATION_NO_MANIFEST: i32 = 101;
     const VR_APPLICATION_UNKNOWN: i32 = 104;
@@ -1321,8 +1320,13 @@ mod windows_impl {
         let path = CString::new(manifest.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
         let key = CString::new(super::STEAMVR_APP_KEY).unwrap();
         unsafe {
-            let session = Session::open(VR_APPLICATION_UTILITY)?
-                .map_err(|error| format!("OpenVR initialization error {error}"))?;
+            // Background, not Utility: Utility starts vrserver, and Steam then launches full SteamVR.
+            let session = Session::open(VR_APPLICATION_BACKGROUND)?.map_err(|error| match error {
+                VR_INIT_NO_SERVER_FOR_BACKGROUND_APP => {
+                    "Start SteamVR first, then change this setting.".to_string()
+                }
+                error => format!("OpenVR initialization error {error}"),
+            })?;
             let apps = session.table(c"FnTable:IVRApplications_008")?;
             let add: AppFlag = table_fn(apps, 0)?;
             let remove: RemoveManifest = table_fn(apps, 1)?;

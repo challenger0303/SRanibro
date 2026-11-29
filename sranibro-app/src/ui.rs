@@ -17164,7 +17164,7 @@ impl App {
                     self.save_steamvr_settings();
                 }
                 ui.label(label(
-                    "SRanibro must be the same install path; re-tick after moving the app.",
+                    "SteamVR must be running to change Launch. Re-tick it after moving the app.",
                 ));
                 if let Some((message, color)) = &self.steamvr_msg {
                     ui.label(egui::RichText::new(message).size(11.0 * S).color(*color));
