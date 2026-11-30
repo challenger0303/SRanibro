@@ -2360,6 +2360,12 @@ struct App {
     gaze_residual_export_thread: Option<std::thread::JoinHandle<()>>,
     gaze_residual_window_elevated: bool,
     vr_research_overlay: VrResearchOverlay,
+    #[cfg(windows)]
+    steamvr_autostart_job: Option<std::process::Child>,
+    #[cfg(windows)]
+    steamvr_watch: Option<SteamVrWatch>,
+    #[cfg(windows)]
+    steamvr_msg: Option<(String, Color32)>,
     geometry_preview_restore: Option<[crate::core::types::MlGeometry; 2]>,
     geometry_rollback: Option<[crate::core::types::MlGeometry; 2]>,
     photometric_rollback: Option<crate::core::types::PhotometricCorrection>,
@@ -2381,6 +2387,63 @@ struct App {
     wide_fit_applied: bool,
     confirm_delete_wide: bool,
     log: Arc<Mutex<VecDeque<String>>>,
+}
+
+#[cfg(windows)]
+fn spawn_steamvr_helper(args: &[&str]) -> Result<std::process::Child, String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    std::env::current_exe()
+        .and_then(|exe| {
+            Command::new(exe)
+                .args(args)
+                .creation_flags(0x0800_0000)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+        })
+        .map_err(|error| format!("Could not start the SteamVR helper: {error}"))
+}
+
+/// `None` while running; the helper only writes stderr on failure, so the pipe cannot fill up.
+#[cfg(windows)]
+fn finished_helper(child: &mut std::process::Child) -> Option<Result<(), String>> {
+    use std::io::Read;
+    let status = match child.try_wait() {
+        Ok(None) => return None,
+        Ok(Some(status)) => status,
+        Err(error) => return Some(Err(error.to_string())),
+    };
+    if status.success() {
+        return Some(Ok(()));
+    }
+    let mut text = String::new();
+    if let Some(mut stderr) = child.stderr.take() {
+        let _ = stderr.read_to_string(&mut text);
+    }
+    Some(Err(match text.trim() {
+        "" => format!("SteamVR helper exited with {status}"),
+        text => text.to_string(),
+    }))
+}
+
+#[cfg(windows)]
+struct SteamVrWatch(std::process::Child);
+
+#[cfg(windows)]
+impl SteamVrWatch {
+    fn spawn() -> Result<Self, String> {
+        spawn_steamvr_helper(&["steamvr-watch"]).map(Self)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for SteamVrWatch {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
 }
 
 impl App {
@@ -2441,6 +2504,8 @@ impl App {
             (None, None) => None,
         };
         let last_ui_frame_generations = tele.frame_generations();
+        #[cfg(windows)]
+        let steamvr_watch = config.ui.close_with_steamvr.then(SteamVrWatch::spawn);
         Self {
             pipeline,
             #[cfg(any(windows, target_os = "linux"))]
@@ -2514,6 +2579,15 @@ impl App {
             gaze_residual_export_thread: None,
             gaze_residual_window_elevated: false,
             vr_research_overlay: VrResearchOverlay::new(),
+            #[cfg(windows)]
+            steamvr_autostart_job: None,
+            #[cfg(windows)]
+            steamvr_msg: steamvr_watch
+                .as_ref()
+                .and_then(|watch| watch.as_ref().err())
+                .map(|error| (error.clone(), ERR)),
+            #[cfg(windows)]
+            steamvr_watch: steamvr_watch.and_then(Result::ok),
             geometry_preview_restore: None,
             geometry_rollback: None,
             photometric_rollback: None,
@@ -2982,6 +3056,8 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_eyelid_reset();
         self.poll_reload();
+        #[cfg(windows)]
+        self.poll_steamvr(ctx);
         if self.reload_job.is_some() {
             if ctx.input(|input| input.viewport().minimized.unwrap_or(false)) {
                 ctx.request_repaint_after(Duration::from_millis(250));
@@ -17041,6 +17117,59 @@ impl App {
                          }
                      }
         });
+        #[cfg(windows)]
+        {
+            ui.add_space(SP3);
+            card().show(ui, |ui| {
+                ui.set_width(cw - 2.0 * CARD_PAD);
+                ui.label(h3("SteamVR"));
+                ui.add_space(SP2);
+                if ui
+                    .add_enabled(
+                        self.steamvr_autostart_job.is_none(),
+                        egui::Checkbox::new(
+                            &mut self.config.ui.steamvr_autostart,
+                            "Launch SRanibro when SteamVR starts",
+                        ),
+                    )
+                    .changed()
+                {
+                    let enabled = self.config.ui.steamvr_autostart;
+                    match spawn_steamvr_helper(&[
+                        "steamvr-autostart",
+                        if enabled { "on" } else { "off" },
+                    ]) {
+                        Ok(child) => self.steamvr_autostart_job = Some(child),
+                        Err(error) => {
+                            self.config.ui.steamvr_autostart = !enabled;
+                            self.steamvr_msg = Some((error, ERR));
+                        }
+                    }
+                }
+                if ui
+                    .checkbox(
+                        &mut self.config.ui.close_with_steamvr,
+                        "Close SRanibro when SteamVR exits",
+                    )
+                    .changed()
+                {
+                    self.steamvr_watch = None;
+                    if self.config.ui.close_with_steamvr {
+                        match SteamVrWatch::spawn() {
+                            Ok(watch) => self.steamvr_watch = Some(watch),
+                            Err(error) => self.steamvr_msg = Some((error, ERR)),
+                        }
+                    }
+                    self.save_steamvr_settings();
+                }
+                ui.label(label(
+                    "SteamVR must be running to change Launch. Re-tick it after moving the app.",
+                ));
+                if let Some((message, color)) = &self.steamvr_msg {
+                    ui.label(egui::RichText::new(message).size(11.0 * S).color(*color));
+                }
+            });
+        }
         ui.add_space(SP3);
         card().show(ui, |ui| {
             ui.set_width(cw - 2.0 * CARD_PAD);
@@ -17230,6 +17359,51 @@ impl App {
                 crate::engine::build_engine(&config)
             }
         }));
+    }
+
+    #[cfg(windows)]
+    fn save_steamvr_settings(&mut self) {
+        if let Err(error) = self.config.save(&crate::config::config_path()) {
+            self.steamvr_msg = Some((format!("Could not save SteamVR setting: {error}"), ERR));
+        }
+    }
+
+    #[cfg(windows)]
+    fn poll_steamvr(&mut self, ctx: &egui::Context) {
+        if let Some(child) = &mut self.steamvr_autostart_job {
+            if let Some(result) = finished_helper(child) {
+                // The checkbox is disabled while the job runs, so the config still holds the requested value.
+                let enabled = self.config.ui.steamvr_autostart;
+                self.steamvr_autostart_job = None;
+                match result {
+                    Ok(()) => {
+                        self.steamvr_msg = Some((
+                            if enabled {
+                                "SteamVR will start SRanibro".into()
+                            } else {
+                                "SRanibro removed from SteamVR startup".into()
+                            },
+                            OK,
+                        ));
+                        // Saved only after SteamVR confirms, so a save error is not hidden by the OK message.
+                        self.save_steamvr_settings();
+                    }
+                    Err(error) => {
+                        self.config.ui.steamvr_autostart = !enabled;
+                        // Another save during the job may have written the requested value.
+                        self.save_steamvr_settings();
+                        self.steamvr_msg = Some((error, ERR));
+                    }
+                }
+            }
+        }
+        if let Some(result) = self.steamvr_watch.as_mut().and_then(|w| finished_helper(&mut w.0)) {
+            self.steamvr_watch = None;
+            match result {
+                Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                Err(error) => self.steamvr_msg = Some((error, ERR)),
+            }
+        }
     }
 
     fn poll_reload(&mut self) {

@@ -245,7 +245,7 @@ mod windows_impl {
     use super::*;
     use font8x8::{UnicodeFonts, BASIC_FONTS};
     use std::collections::HashSet;
-    use std::ffi::{c_char, c_void, CString, OsStr};
+    use std::ffi::{c_char, c_void, CStr, CString, OsStr};
     use std::os::windows::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
     use windows_sys::Win32::Foundation::{FreeLibrary, HMODULE};
@@ -1232,6 +1232,147 @@ mod windows_impl {
         }
     }
 
+    const VR_APPLICATION_BACKGROUND: i32 = 3;
+    const VR_INIT_NO_SERVER_FOR_BACKGROUND_APP: i32 = 121;
+    const VR_APPLICATION_NO_MANIFEST: i32 = 101;
+    const VR_APPLICATION_UNKNOWN: i32 = 104;
+    const VR_EVENT_QUIT: u32 = 700;
+
+    type AppFlag = unsafe extern "system" fn(*const c_char, bool) -> i32;
+    type RemoveManifest = unsafe extern "system" fn(*const c_char) -> i32;
+    type PollNextEvent = unsafe extern "system" fn(*mut [u64; 8], u32) -> bool;
+    type AcknowledgeQuit = unsafe extern "system" fn();
+
+    struct Session {
+        module: HMODULE,
+        get_interface: VrGetInterface,
+        shutdown: VrShutdown,
+    }
+
+    impl Session {
+        /// Outer error: runtime missing; inner error: the VR_InitInternal code.
+        unsafe fn open(app_type: i32) -> Result<Result<Self, i32>, String> {
+            let module = load_openvr()?;
+            let symbols = (|| {
+                Ok::<_, String>((
+                    exported::<VrInit>(module, b"VR_InitInternal\0")?,
+                    exported::<VrGetInterface>(module, b"VR_GetGenericInterface\0")?,
+                    exported::<VrShutdown>(module, b"VR_ShutdownInternal\0")?,
+                ))
+            })();
+            let (init, get_interface, shutdown) = match symbols {
+                Ok(symbols) => symbols,
+                Err(error) => {
+                    FreeLibrary(module);
+                    return Err(error);
+                }
+            };
+            let mut error = 0;
+            if init(&mut error, app_type) == 0 || error != 0 {
+                FreeLibrary(module);
+                return Ok(Err(error));
+            }
+            Ok(Ok(Self { module, get_interface, shutdown }))
+        }
+
+        unsafe fn table(&self, name: &CStr) -> Result<*const *const c_void, String> {
+            let mut error = 0;
+            let table = (self.get_interface)(name.as_ptr(), &mut error) as *const *const c_void;
+            if error != 0 || table.is_null() {
+                Err(format!("OpenVR interface error {error}"))
+            } else {
+                Ok(table)
+            }
+        }
+    }
+
+    impl Drop for Session {
+        fn drop(&mut self) {
+            unsafe {
+                (self.shutdown)();
+                FreeLibrary(self.module);
+            }
+        }
+    }
+
+    fn check_app(operation: &str, error: i32) -> Result<(), String> {
+        match error {
+            0 => Ok(()),
+            _ => Err(format!("{operation} failed with OpenVR application error {error}")),
+        }
+    }
+
+    fn ignore_missing(error: i32) -> i32 {
+        match error {
+            VR_APPLICATION_NO_MANIFEST | VR_APPLICATION_UNKNOWN => 0,
+            other => other,
+        }
+    }
+
+    pub fn set_autostart(enabled: bool) -> Result<(), String> {
+        let manifest = crate::config::base_dir().join(format!("{}.vrmanifest", super::steamvr_app_stem()));
+        if enabled {
+            let exe = std::env::current_exe()
+                .map_err(|error| format!("Could not locate SRanibro.exe: {error}"))?;
+            std::fs::write(&manifest, super::manifest_json(&exe))
+                .map_err(|error| format!("Could not write {}: {error}", manifest.display()))?;
+        }
+        let path = CString::new(manifest.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
+        let key = CString::new(super::steamvr_app_key()).unwrap();
+        unsafe {
+            // Background, not Utility: Utility starts vrserver, and Steam then launches full SteamVR.
+            let session = Session::open(VR_APPLICATION_BACKGROUND)?.map_err(|error| match error {
+                VR_INIT_NO_SERVER_FOR_BACKGROUND_APP => {
+                    "Start SteamVR first, then change this setting.".to_string()
+                }
+                error => format!("OpenVR initialization error {error}"),
+            })?;
+            let apps = session.table(c"FnTable:IVRApplications_008")?;
+            let add: AppFlag = table_fn(apps, 0)?;
+            let remove: RemoveManifest = table_fn(apps, 1)?;
+            let auto_launch: AppFlag = table_fn(apps, 17)?;
+            if enabled {
+                check_app("Registering the SteamVR manifest", add(path.as_ptr(), false))?;
+                check_app("Enabling SteamVR auto-launch", auto_launch(key.as_ptr(), true))
+            } else {
+                check_app(
+                    "Disabling SteamVR auto-launch",
+                    ignore_missing(auto_launch(key.as_ptr(), false)),
+                )?;
+                check_app(
+                    "Removing the SteamVR manifest",
+                    ignore_missing(remove(path.as_ptr())),
+                )
+            }
+        }
+    }
+
+    // shortcut: a SteamVR crash sends no Quit event, so this waits forever; add a liveness check if that matters.
+    pub fn wait_for_quit() -> Result<(), String> {
+        unsafe {
+            let session = loop {
+                match Session::open(VR_APPLICATION_BACKGROUND)? {
+                    Ok(session) => break session,
+                    // 121 (not running) and transient startup codes alike: keep waiting.
+                    Err(_) => std::thread::sleep(Duration::from_secs(5)),
+                }
+            };
+            let system = session.table(c"FnTable:IVRSystem_026")?;
+            let poll: PollNextEvent = table_fn(system, 30)?;
+            let acknowledge: AcknowledgeQuit = table_fn(system, 47)?;
+            let mut event = [0u64; 8];
+            loop {
+                while poll(&mut event, std::mem::size_of_val(&event) as u32) {
+                    if event[0] as u32 == VR_EVENT_QUIT {
+                        acknowledge();
+                        return Ok(());
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            }
+        }
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -1324,6 +1465,53 @@ mod windows_impl {
                 }
             }
         }
+    }
+}
+
+/// Per build (psvr2, xr5, ...) so side-by-side installs don't overwrite each other's SteamVR registration.
+#[cfg(any(windows, test))]
+fn steamvr_app_stem() -> &'static str {
+    crate::config::config_file_name().trim_end_matches(".toml")
+}
+
+#[cfg(any(windows, test))]
+fn steamvr_app_key() -> String {
+    format!("{}.app", steamvr_app_stem())
+}
+
+/// Windows paths cannot contain control characters, so only `\` and `"` need escaping.
+#[cfg(any(windows, test))]
+fn manifest_json(exe: &std::path::Path) -> String {
+    let exe = exe.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+    let key = steamvr_app_key();
+    format!(
+        r#"{{
+  "source": "builtin",
+  "applications": [
+    {{
+      "app_key": "{key}",
+      "launch_type": "binary",
+      "binary_path_windows": "{exe}",
+      "is_dashboard_overlay": true,
+      "strings": {{ "en_us": {{ "name": "SRanibro", "description": "SRanibro eye and face tracking" }} }}
+    }}
+  ]
+}}
+"#
+    )
+}
+
+#[cfg(windows)]
+pub use windows_impl::{set_autostart, wait_for_quit};
+
+#[cfg(test)]
+mod steamvr_manifest_tests {
+    #[test]
+    fn manifest_json_escapes_windows_path() {
+        let json = super::manifest_json(std::path::Path::new(r#"C:\My Apps\SR "x"\SRanibro.exe"#));
+        assert!(json.contains(r#""binary_path_windows": "C:\\My Apps\\SR \"x\"\\SRanibro.exe","#));
+        assert!(json.contains(&format!(r#""app_key": "{}""#, super::steamvr_app_key())));
+        assert!(json.contains(r#""is_dashboard_overlay": true"#));
     }
 }
 
