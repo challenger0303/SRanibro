@@ -3,7 +3,7 @@ pub(crate) fn unavailable() -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::Unsupported,
         "Direct EyeChip access is excluded from this public source build; see SOURCE_BOUNDARY.md")
 }
-#[cfg(test)]
+#[cfg(all(test, any(windows, all(target_os = "linux", feature = "xr5-only"))))]
 mod tests {
     use crate::device::{vr4_adapter::Vr4Adapter,HmdAdapter};
     #[test] fn direct_acquisition_fails_before_opening_hardware() {
