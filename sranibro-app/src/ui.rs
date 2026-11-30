@@ -2905,6 +2905,9 @@ impl Drop for App {
             }
         }
         self.pipeline.stop();
+        if self.config.hmd.return_tracker_to_pimax {
+            crate::platform::return_to_pimax();
+        }
         if let Some(worker) = self.gaze_residual_export_thread.take() {
             let _ = worker.join();
         }
@@ -16841,6 +16844,29 @@ impl App {
     }
 
     fn settings_advanced(&mut self, ui: &mut egui::Ui, cw: f32) {
+        #[cfg(windows)]
+        {
+            card().show(ui, |ui| {
+                ui.set_width(cw - 2.0 * CARD_PAD);
+                ui.label(h3("Pimax eye tracking"));
+                ui.add_space(SP2);
+                if ui
+                    .checkbox(
+                        &mut self.config.hmd.return_tracker_to_pimax,
+                        "Give the eye tracker back to Pimax when SRanibro closes",
+                    )
+                    .changed()
+                {
+                    if let Err(error) = self.config.save(&crate::config::config_path()) {
+                        self.reload_msg = Some((format!("save failed: {error}"), ERR));
+                    }
+                }
+                ui.label(label(
+                    "Pimax eye tracking (calibration, foveated rendering) only works while SRanibro is closed.",
+                ));
+            });
+            ui.add_space(SP3);
+        }
         card().show(ui, |ui| {
             ui.set_width(cw - 2.0 * CARD_PAD);
             ui.label(h3("Eye mapping"));

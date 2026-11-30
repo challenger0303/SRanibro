@@ -55,6 +55,8 @@ pub fn ensure_capture_ready() -> std::io::Result<()> {
     Ok(())
 }
 #[cfg(not(windows))]
+pub fn return_to_pimax() {}
+#[cfg(not(windows))]
 pub fn handoff_status() -> &'static str {
     ""
 }
@@ -99,6 +101,7 @@ mod win {
         READ_CONTROL | WRITE_DAC | SERVICE_QUERY_CONFIG | SERVICE_CHANGE_CONFIG | SERVICE_START;
 
     static STATUS: Mutex<&'static str> = Mutex::new("");
+    static STOPPED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
     pub fn handoff_status() -> &'static str {
         *STATUS.lock().unwrap()
@@ -334,6 +337,7 @@ mod win {
                 }
                 other => other?,
             };
+            STOPPED.lock().unwrap().push(name.clone());
             stop(&svc, &name)?;
             eprintln!("[tobii] stopped {name}");
         }
@@ -370,6 +374,10 @@ mod win {
                 Err(e) => eprintln!("[tobii] could not start {name}: {e}"),
             }
         }
+    }
+
+    pub fn return_to_pimax() {
+        start_services(std::mem::take(&mut *STOPPED.lock().unwrap()));
     }
 
     fn edit_dacl(svc: &Sc, edit: fn(&str) -> String) -> io::Result<()> {
