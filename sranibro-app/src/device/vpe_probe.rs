@@ -241,7 +241,9 @@ pub fn run() {
     unsafe { scan_usb() };
     println!();
 
-    crate::platform::ensure_capture_ready();
+    if let Err(error) = crate::platform::ensure_capture_ready() {
+        eprintln!("[tobii] {error}");
+    }
 
     let path = match find_eyechip() {
         Ok(p) => p,

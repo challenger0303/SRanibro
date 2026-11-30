@@ -400,7 +400,7 @@ fn build_engine_once(
             .map(|p| p.is_file())
             .unwrap_or(false)
     {
-        crate::platform::ensure_capture_ready();
+        crate::platform::ensure_capture_ready()?;
     }
 
     let (mut sinks, be_status): (Vec<Box<dyn OutputSink>>, Option<Arc<BrokenEyeStatus>>) =

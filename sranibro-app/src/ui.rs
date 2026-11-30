@@ -3141,7 +3141,10 @@ impl App {
                         );
                     });
                     ui.add_space(SP2);
-                    ui.label(prose(if self.startup_job {
+                    let status = crate::platform::handoff_status();
+                    ui.label(prose(if !status.is_empty() {
+                        status
+                    } else if self.startup_job {
                         "Please wait while tracking connects."
                     } else {
                         "Please wait while tracking reconnects."

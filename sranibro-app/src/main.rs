@@ -27,6 +27,12 @@ fn install_diagnostics() {
     }));
 }
 
+fn ensure_capture_ready() {
+    if let Err(error) = sranibro_rs::platform::ensure_capture_ready() {
+        eprintln!("[tobii] {error}");
+    }
+}
+
 fn main() {
     #[cfg(all(any(windows, target_os = "linux"), feature = "external-eyelid-model"))]
     if sranibro_rs::ml::external_eyelid::worker_entrypoint() { return; }
@@ -51,6 +57,18 @@ fn main() {
         #[cfg(all(target_os = "linux", feature = "xr5-only"))]
         Some("xr5-check") => {
             std::process::exit(if xr5_connection_check() { 0 } else { 1 });
+        }
+        #[cfg(windows)]
+        Some(cmd @ ("service-setup" | "service-undo")) => {
+            let result = if cmd == "service-setup" {
+                sranibro_rs::platform::service_setup()
+            } else {
+                sranibro_rs::platform::service_undo()
+            };
+            if let Err(error) = &result {
+                log_diag(&format!("[{cmd}] {error}"));
+            }
+            std::process::exit(if result.is_ok() { 0 } else { 1 });
         }
         Some("status") | Some("check") => {
             run_status_report();
@@ -315,7 +333,7 @@ fn run_vr4() {
     let r_img = Arc::new(AtomicU64::new(0));
     let latest = Arc::new(Mutex::new(GazeSample::default()));
 
-    sranibro_rs::platform::ensure_capture_ready();
+    ensure_capture_ready();
 
     let (gn, ln, rn, lt) = (gaze_n.clone(), l_img.clone(), r_img.clone(), latest.clone());
     let on_frame = Box::new(move |eye: Eye, _w: u32, _h: u32, _px: &[u8]| {
@@ -391,7 +409,7 @@ fn run_mlcheck(label: Option<String>) {
     use sranibro_rs::ml::preprocess;
 
     println!("SRanibro ML 5-channel diagnostic");
-    sranibro_rs::platform::ensure_capture_ready();
+    ensure_capture_ready();
 
     let mut net = match load_net() {
         Some(n) => n,
@@ -542,7 +560,7 @@ fn run_capture(labels: Vec<String>) {
     };
 
     println!("SRanibro interactive capture — single EyeChip session");
-    sranibro_rs::platform::ensure_capture_ready();
+    ensure_capture_ready();
     let mut net = match load_net() {
         Some(n) => n,
         None => {
@@ -676,7 +694,7 @@ fn run_full() {
 
     let net = load_net();
     let (mut cfg, _) = Config::load(&sranibro_rs::config::config_path());
-    sranibro_rs::platform::ensure_capture_ready();
+    ensure_capture_ready();
     let adapter = match sranibro_rs::device::make_adapter(&cfg) {
         Ok(a) => a,
         Err(e) => {
