@@ -265,6 +265,24 @@ fn wide_model_path_in(explicit: PathBuf, base: &Path) -> PathBuf {
     newest.map(|(_, _, p)| p).unwrap_or(explicit)
 }
 
+fn vr_eyebrow_dir_in(base: &Path) -> Option<PathBuf> {
+    Some(base.join("vr_eyebrow")).filter(|d| d.join("train.py").is_file())
+}
+
+pub fn venv_python_in(vr_eyebrow: &Path) -> Option<PathBuf> {
+    let venv = vr_eyebrow.join(".venv");
+    Some(if cfg!(windows) {
+        venv.join("Scripts").join("python.exe")
+    } else {
+        venv.join("bin").join("python")
+    })
+    .filter(|p| p.is_file())
+}
+
+fn dropped_sranipal_model_in(base: &Path) -> Option<PathBuf> {
+    Some(model_path_in(&base.join("SRanipal"))).filter(|p| p.is_file())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EyeMapping {
@@ -1319,7 +1337,10 @@ impl Config {
         if let Some(m) = nonempty(&self.assets.ml_model) {
             return Some(PathBuf::from(m));
         }
-        nonempty(&self.assets.sranipal_dir).map(|d| model_path_in(Path::new(&d)))
+        match nonempty(&self.assets.sranipal_dir) {
+            Some(d) => Some(model_path_in(Path::new(&d))),
+            None => dropped_sranipal_model_in(&base_dir()),
+        }
     }
 
     pub fn tobii_runtime_path(&self) -> Option<PathBuf> {
@@ -1367,7 +1388,9 @@ impl Config {
     }
 
     pub fn vr_eyebrow_dir_path(&self) -> Option<PathBuf> {
-        nonempty(&self.assets.vr_eyebrow_dir).map(PathBuf::from)
+        nonempty(&self.assets.vr_eyebrow_dir)
+            .map(PathBuf::from)
+            .or_else(|| vr_eyebrow_dir_in(&base_dir()))
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
@@ -2060,6 +2083,34 @@ mod tests {
             wide_model_path_in(dead, &root),
             models.join("wide-100-1.bin")
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn vr_eyebrow_and_venv_python_found_in_data_folder() {
+        let root = fresh_dir("vr_eyebrow");
+        assert!(vr_eyebrow_dir_in(&root).is_none());
+        let veb = root.join("vr_eyebrow");
+        put(&veb.join("train.py"), b"");
+        assert_eq!(vr_eyebrow_dir_in(&root), Some(veb.clone()));
+        assert!(venv_python_in(&veb).is_none());
+        let py = if cfg!(windows) {
+            veb.join(".venv/Scripts/python.exe")
+        } else {
+            veb.join(".venv/bin/python")
+        };
+        put(&py, b"");
+        assert_eq!(venv_python_in(&veb), Some(py));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn blank_sranipal_falls_back_to_data_folder_model() {
+        let root = fresh_dir("dropped_sranipal");
+        assert!(dropped_sranipal_model_in(&root).is_none());
+        let model = root.join("SRanipal").join(MODEL_REL);
+        put(&model, b"weights");
+        assert_eq!(dropped_sranipal_model_in(&root), Some(model));
         let _ = std::fs::remove_dir_all(root);
     }
 

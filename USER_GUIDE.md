@@ -55,7 +55,9 @@ Before upgrading, keep a copy of your settings folder:
 All settings, calibrations, eyebrow and EyeWide training data, trained models, recordings, backups and logs live in one per-user folder: `%APPDATA%\SRanibro\` on Windows, `~/.config/SRanibro/` on Linux (or `$XDG_CONFIG_HOME/SRanibro/`). Every install uses it, so switching or updating installs keeps your data.
 
 - **Old portable installs.** If an EXE still has `sranibro*.toml` beside it, its settings and data folders are copied into the data folder the first time it starts (only if that folder is writable). Nothing already in the data folder is overwritten, and nothing is deleted. Afterwards the old tomls are renamed to `*.imported`. If something already in the data folder was kept, the log line says how many; the old file is still there as `*.imported`. If some files fail to copy, the old tomls are not renamed and the import is retried on every launch; the log line names the first error.
-- **Absolute model paths** in imported settings keep pointing at the old folder. Once it is gone, the eyebrow and EyeWide models fall back to their copies in the data folder.
+- **Absolute model paths** in imported settings keep pointing at the old folder. Once it is gone, the eyebrow and EyeWide models fall back to their copies in the data folder. SRanipal, Python and `vr_eyebrow` paths do not fall back and are not copied: before deleting the old folder, move `SRanipal\` and `vr_eyebrow\` into the data folder and clear those fields in Settings.
+- **SRanipal weights.** Put the licensed `SRanipal` folder into the data folder (`<data folder>\SRanipal\model\...`). With the SRanipal path blank in Settings, it is found automatically.
+- **Eyebrow training tools.** Put the `vr_eyebrow` project into the data folder (`<data folder>\vr_eyebrow\train.py`) and create its Python environment there: `python -m venv .venv`, then `.venv\Scripts\pip install torch ...` (`.venv/bin/pip` on Linux). With the Training tools fields blank, Train & bake finds both. Create the venv in place; a venv copied from elsewhere does not work.
 
 ## 3. Install the VRCFaceTracking module
 

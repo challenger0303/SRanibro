@@ -16183,17 +16183,33 @@ impl App {
         let status = self.trainer.status();
         let labels = self.brow.root().join("labels.csv");
         let has_labels = labels.is_file();
-        let py = self.edit.python_exe.trim().to_string();
-        let veb = self.edit.vr_eyebrow_dir.trim().to_string();
-        let mut missing: Vec<&str> = Vec::new();
+        let found = |edit: &str, resolved: Option<std::path::PathBuf>| {
+            Some(edit.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .or_else(|| resolved.map(|p| p.to_string_lossy().into_owned()))
+                .unwrap_or_default()
+        };
+        let veb = found(&self.edit.vr_eyebrow_dir, self.config.vr_eyebrow_dir_path());
+        let py = found(
+            &self.edit.python_exe,
+            crate::config::venv_python_in(std::path::Path::new(&veb)),
+        );
+        let mut missing: Vec<String> = Vec::new();
         if !has_labels {
-            missing.push("record eyebrow expressions");
+            missing.push("record eyebrow expressions".into());
         }
+        let data = crate::config::base_dir().join("vr_eyebrow");
         if py.is_empty() {
-            missing.push("choose Python with PyTorch in Settings → Advanced → Training tools");
+            missing.push(format!(
+                "choose Python with PyTorch in Settings → Advanced → Training tools, or put it in {} (with a .venv)",
+                data.display()
+            ));
         }
         if veb.is_empty() {
-            missing.push("choose the vr_eyebrow project folder in Settings → Advanced → Training tools");
+            missing.push(format!(
+                "choose the vr_eyebrow project folder in Settings → Advanced → Training tools, or put it in {} (with train.py)",
+                data.display()
+            ));
         }
         let running = status.is_running();
         let can_train = missing.is_empty()
