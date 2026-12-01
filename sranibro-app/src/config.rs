@@ -1671,7 +1671,8 @@ fn import_tree(src: &Path, dst: &Path, tally: &mut ImportTally) {
     }
 }
 
-fn import_portable_data_from(from: &Path, to: &Path) -> Option<String> {
+/// Returns the log summary and, if a settings file could not be copied, that error.
+fn import_portable_data_from(from: &Path, to: &Path) -> Option<(String, Option<String>)> {
     if from.canonicalize().ok()? == to.canonicalize().ok()? {
         return None;
     }
@@ -1683,6 +1684,8 @@ fn import_portable_data_from(from: &Path, to: &Path) -> Option<String> {
     for (name, path) in &states {
         import_file(path, &to.join(name), &mut tally);
     }
+    // Startup must stop on this: it would otherwise create defaults that the retry then keeps.
+    let settings_error = tally.first_error.clone();
     for dir in IMPORT_DIRS {
         let src = from.join(dir);
         if std::fs::symlink_metadata(&src).is_ok_and(|m| m.is_dir()) {
@@ -1700,17 +1703,18 @@ fn import_portable_data_from(from: &Path, to: &Path) -> Option<String> {
         .first_error
         .map(|e| format!(" (first: {e})"))
         .unwrap_or_default();
-    Some(format!(
+    let summary = format!(
         "[data] imported {} files from {} into {}; {} kept existing; {} errors{first_error}",
         tally.copied,
         from.display(),
         to.display(),
         tally.kept,
         tally.errors
-    ))
+    );
+    Some((summary, settings_error))
 }
 
-pub fn import_portable_data() -> Option<String> {
+pub fn import_portable_data() -> Option<(String, Option<String>)> {
     let to = base_dir();
     if to.starts_with(std::env::temp_dir()) {
         return None;
@@ -2011,11 +2015,12 @@ mod tests {
         put(&from.join("calibration-recordings/x"), b"rec");
         put(&to.join("sranibro_calib_xr5.toml"), b"new calib");
 
-        let summary = import_portable_data_from(&from, &to).unwrap();
+        let (summary, settings_error) = import_portable_data_from(&from, &to).unwrap();
         assert!(
             summary.contains("imported 3 files") && summary.contains("1 kept existing; 0 errors"),
             "{summary}"
         );
+        assert_eq!(settings_error, None);
         assert_eq!(std::fs::read(to.join("sranibro.toml")).unwrap(), b"cfg");
         assert_eq!(
             std::fs::read(to.join("sranibro_calib_xr5.toml")).unwrap(),
@@ -2038,6 +2043,29 @@ mod tests {
         );
         assert!(import_portable_data_from(&from, &to).is_none());
         assert!(import_portable_data_from(&to, &to).is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn portable_import_reports_a_failed_settings_file_and_retries() {
+        let root = fresh_dir("portable_import_fail");
+        let (from, to) = (root.join("old"), root.join("new"));
+        put(&from.join("sranibro.toml"), b"cfg");
+        put(&from.join("brow_data/brow.bin"), b"brow");
+        // A directory squatting on the temp name makes the settings copy fail.
+        let blocker = to.join(format!("sranibro.toml.tmp-{}", std::process::id()));
+        std::fs::create_dir_all(&blocker).unwrap();
+
+        let (_, settings_error) = import_portable_data_from(&from, &to).unwrap();
+        assert!(settings_error.is_some());
+        assert!(!to.join("sranibro.toml").exists());
+        assert!(from.join("sranibro.toml").is_file(), "source is not marked");
+
+        std::fs::remove_dir(&blocker).unwrap();
+        let (_, settings_error) = import_portable_data_from(&from, &to).unwrap();
+        assert_eq!(settings_error, None);
+        assert_eq!(std::fs::read(to.join("sranibro.toml")).unwrap(), b"cfg");
+        assert!(from.join("sranibro.toml.imported").is_file());
         let _ = std::fs::remove_dir_all(root);
     }
 
