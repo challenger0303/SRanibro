@@ -1524,6 +1524,7 @@ fn is_state_file_name(name: &str) -> bool {
     name == "sranibro.toml"
         || name == "sranibro-psvr2.toml"
         || name == "sranibro-xr5.toml"
+        || name == "sranibro-xr5-research.toml"
         || name == "sranibro_calib.toml"
         || (name.starts_with("sranibro_calib_") && name.ends_with(".toml"))
 }
