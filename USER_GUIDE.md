@@ -52,7 +52,7 @@ Before upgrading, keep a copy of your settings folder:
 
 ### Data folder
 
-All settings, calibrations, eyebrow and EyeWide training data, trained models, recordings, backups and logs live in one per-user folder: `%APPDATA%\SRanibro\` on Windows, `~/.config/SRanibro/` on Linux (or `$XDG_CONFIG_HOME/SRanibro/`). Every install uses it, so switching or updating installs keeps your data.
+All settings, calibrations, eyebrow and EyeWide training data, trained models, recordings, backups and logs live in one per-user folder: `%APPDATA%\SRanibro\` on Windows, `~/.config/SRanibro/` on Linux (or `$XDG_CONFIG_HOME/SRanibro/`). Every install uses it, so switching or updating installs keeps your data. **Settings → Tracking → Models** shows the folder and has an **Open** button.
 
 - **Old portable installs.** If an EXE still has `sranibro*.toml` beside it, its settings and data folders are copied into the data folder the first time it starts (only if that folder is writable). Nothing already in the data folder is overwritten, and nothing is deleted. Afterwards the old tomls are renamed to `*.imported`. If something already in the data folder was kept, the log line says how many; the old file is still there as `*.imported`. If some files fail to copy, the old tomls are not renamed and the import is retried on every launch; the log line names the first error.
 - **Absolute model paths** in imported settings keep pointing at the old folder. Once it is gone, the eyebrow and EyeWide models fall back to their copies in the data folder. SRanipal, Python and `vr_eyebrow` paths do not fall back and are not copied: before deleting the old folder, move `SRanipal\` and `vr_eyebrow\` into the data folder and clear those fields in Settings.

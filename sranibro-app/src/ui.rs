@@ -16723,6 +16723,30 @@ impl App {
             {
                 settings_path_row(ui, "XR5 EyeWide model", &mut self.edit.wide_model, false);
             }
+            let data_dir = crate::config::base_dir();
+            ui.label(label("Data folder"));
+            ui.horizontal(|ui| {
+                ui.add(egui::Label::new(data_dir.display().to_string()).selectable(true));
+                if ui
+                    .add_sized([78.0 * S, 24.0 * S], egui::Button::new("Open"))
+                    .clicked()
+                {
+                    let opener = if cfg!(windows) {
+                        "explorer"
+                    } else {
+                        "xdg-open"
+                    };
+                    match std::process::Command::new(opener).arg(&data_dir).spawn() {
+                        Ok(mut child) => {
+                            std::thread::spawn(move || child.wait());
+                        }
+                        Err(e) => {
+                            self.reload_msg =
+                                Some((format!("Could not open {}: {e}", data_dir.display()), ERR));
+                        }
+                    }
+                }
+            });
         });
         ui.add_space(SP3);
     }
