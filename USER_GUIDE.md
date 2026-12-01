@@ -50,7 +50,11 @@ Before upgrading, keep a copy of your settings folder:
 %APPDATA%\SRanibro\
 ```
 
-Settings and logs normally live there. If a writable `sranibro.toml` exists beside the executable, SRanibro uses that folder instead (portable mode).
+### Data folder
+
+All settings, calibrations, eyebrow and EyeWide training data, trained models, recordings, backups and logs live in one per-user folder: `%APPDATA%\SRanibro\` on Windows, `~/.config/SRanibro/` on Linux (or `$XDG_CONFIG_HOME/SRanibro/`). Every install uses it, so switching or updating installs keeps your data.
+
+- **Old portable installs.** If an EXE still has `sranibro*.toml` beside it, its settings and data folders are copied into the data folder the first time it starts (only if that folder is writable). Nothing already in the data folder is overwritten, and nothing is deleted. Afterwards the old tomls are renamed to `*.imported`. If something already in the data folder was kept, the log line says how many; the old file is still there as `*.imported`. If some files fail to copy, the old tomls are not renamed and the import is retried on every launch; the log line names the first error.
 
 ## 3. Install the VRCFaceTracking module
 

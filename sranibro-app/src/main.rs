@@ -47,6 +47,9 @@ fn main() {
     }
 
     install_diagnostics();
+    if let Some(summary) = sranibro_rs::config::import_portable_data() {
+        log_diag(&summary);
+    }
     match std::env::args().nth(1).as_deref() {
         #[cfg(all(target_os = "linux", feature = "xr5-only"))]
         Some("xr5-check") => {

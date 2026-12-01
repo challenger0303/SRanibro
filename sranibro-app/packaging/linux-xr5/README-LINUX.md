@@ -24,7 +24,7 @@ Native VRChat eye OSC is enabled by default, using localhost port 9000. It provi
 
 The SRanibro VRCFT module has been reported working on Linux. Extract the bundled `SRanibro-VRCFT-module.zip` and install it in your VRCFT setup's custom-module directory. Start SRanibro first, then VRCFT; its Eye Module should show **SRanibro**. The module connects to SRanibro over TCP at **127.0.0.1:5555**. Allow that output in SRanibro and keep the port free.
 
-Settings use **`sranibro-xr5.toml`**, separate from PSVR2 and ordinary SRanibro settings. An existing portable file beside the executable wins; otherwise settings use the user's XDG configuration directory.
+Settings use **`sranibro-xr5.toml`**, separate from PSVR2 and ordinary SRanibro settings. All settings and data live in `~/.config/SRanibro/` (or `$XDG_CONFIG_HOME/SRanibro/`) for every install. Settings and data beside an older executable are imported there the first time the new executable starts from that writable folder, without overwriting anything; the old tomls are then renamed `*.imported`.
 
 ## Connection check
 

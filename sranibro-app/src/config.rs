@@ -76,13 +76,6 @@ fn dir_writable(dir: &Path) -> bool {
 }
 
 fn resolve_base_dir() -> PathBuf {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            if dir.join(config_file_name()).is_file() && dir_writable(dir) {
-                return dir.to_path_buf();
-            }
-        }
-    }
     #[cfg(target_os = "linux")]
     {
         for base in linux_config_candidates(
@@ -108,10 +101,7 @@ fn resolve_base_dir() -> PathBuf {
     if dir_writable(&tmp) {
         return tmp;
     }
-    if let Some(dir) = std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(|p| p.to_path_buf()))
-    {
+    if let Some(dir) = exe_dir() {
         if dir_writable(&dir) {
             return dir;
         }
@@ -225,11 +215,14 @@ fn bundled_brow_model_path_in(exe_dir: &Path) -> Option<PathBuf> {
     .find(|path| path.is_file())
 }
 
-fn bundled_brow_model_path() -> Option<PathBuf> {
+fn exe_dir() -> Option<PathBuf> {
     std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(Path::to_path_buf))
-        .and_then(|dir| bundled_brow_model_path_in(&dir))
+}
+
+fn bundled_brow_model_path() -> Option<PathBuf> {
+    exe_dir().and_then(|dir| bundled_brow_model_path_in(&dir))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -1544,6 +1537,127 @@ fn state_files(dir: &Path) -> std::io::Result<Vec<(String, PathBuf)>> {
     Ok(files)
 }
 
+const IMPORT_DIRS: [&str; 6] = [
+    "brow_data",
+    "wide_data",
+    "calibration-recordings",
+    "reseat-references",
+    "wear-memory",
+    "backups",
+];
+
+#[derive(Default)]
+struct ImportTally {
+    copied: usize,
+    kept: usize,
+    errors: usize,
+    first_error: Option<String>,
+}
+
+impl ImportTally {
+    fn fail(&mut self, path: &Path, error: impl std::fmt::Display) {
+        self.errors += 1;
+        self.first_error
+            .get_or_insert_with(|| format!("{}: {error}", path.display()));
+    }
+}
+
+fn import_file(src: &Path, dst: &Path, tally: &mut ImportTally) {
+    if dst.exists() {
+        tally.kept += 1;
+        return;
+    }
+    let mut tmp = dst.as_os_str().to_owned();
+    tmp.push(format!(".tmp-{}", std::process::id()));
+    let tmp = PathBuf::from(tmp);
+    // shortcut: two flavors launched in the same instant from one portable folder can both pass the exists() check and race on the rename; fine for a one-time import, lock if it bites.
+    let result = dst
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::copy(src, &tmp))
+        .and_then(|_| std::fs::rename(&tmp, dst));
+    match result {
+        Ok(()) => tally.copied += 1,
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            tally.fail(src, e);
+        }
+    }
+}
+
+fn import_tree(src: &Path, dst: &Path, tally: &mut ImportTally) {
+    let entries = match std::fs::read_dir(src) {
+        Ok(entries) => entries,
+        Err(e) => {
+            tally.fail(src, e);
+            return;
+        }
+    };
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => {
+                tally.fail(src, e);
+                continue;
+            }
+        };
+        let path = entry.path();
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_dir() => import_tree(&path, &dst.join(entry.file_name()), tally),
+            Ok(meta) if meta.is_file() => import_file(&path, &dst.join(entry.file_name()), tally),
+            Ok(_) => {}
+            Err(e) => tally.fail(&path, e),
+        }
+    }
+}
+
+fn import_portable_data_from(from: &Path, to: &Path) -> Option<String> {
+    if from.canonicalize().ok()? == to.canonicalize().ok()? {
+        return None;
+    }
+    let states = state_files(from).ok()?;
+    if states.is_empty() || !dir_writable(from) {
+        return None;
+    }
+    let mut tally = ImportTally::default();
+    for (name, path) in &states {
+        import_file(path, &to.join(name), &mut tally);
+    }
+    for dir in IMPORT_DIRS {
+        let src = from.join(dir);
+        if std::fs::symlink_metadata(&src).is_ok_and(|m| m.is_dir()) {
+            import_tree(&src, &to.join(dir), &mut tally);
+        }
+    }
+    if tally.errors == 0 {
+        for (_, path) in &states {
+            let mut marked = path.as_os_str().to_owned();
+            marked.push(".imported");
+            let _ = std::fs::rename(path, PathBuf::from(marked));
+        }
+    }
+    let first_error = tally
+        .first_error
+        .map(|e| format!(" (first: {e})"))
+        .unwrap_or_default();
+    Some(format!(
+        "[data] imported {} files from {} into {}; {} kept existing; {} errors{first_error}",
+        tally.copied,
+        from.display(),
+        to.display(),
+        tally.kept,
+        tally.errors
+    ))
+}
+
+pub fn import_portable_data() -> Option<String> {
+    let to = base_dir();
+    if to.starts_with(std::env::temp_dir()) {
+        return None;
+    }
+    import_portable_data_from(&exe_dir()?, &to)
+}
+
 fn reference_files(dir: &Path) -> std::io::Result<Vec<(String, PathBuf)>> {
     let dir = dir.join("reseat-references");
     if !dir.is_dir() {
@@ -1797,12 +1911,71 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    fn fresh_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "sranibro_{tag}_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn put(path: &Path, bytes: &[u8]) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+
     #[test]
     fn explicit_eyebrow_model_override_wins_without_requiring_discovery() {
         let mut config = Config::default();
         let explicit = PathBuf::from(r"D:\models\personal-eyebrow.bin");
         config.assets.brow_model = Some(explicit.to_string_lossy().into_owned());
         assert_eq!(config.brow_model_path(), Some(explicit));
+    }
+
+    #[test]
+    fn portable_import_copies_without_overwriting_and_marks_sources() {
+        let root = fresh_dir("portable_import");
+        let (from, to) = (root.join("old"), root.join("new"));
+        put(&from.join("sranibro.toml"), b"cfg");
+        put(&from.join("sranibro_calib_xr5.toml"), b"old calib");
+        put(&from.join("brow_data/brow.bin"), b"brow");
+        put(&from.join("calibration-recordings/x"), b"rec");
+        put(&to.join("sranibro_calib_xr5.toml"), b"new calib");
+
+        let summary = import_portable_data_from(&from, &to).unwrap();
+        assert!(
+            summary.contains("imported 3 files") && summary.contains("1 kept existing; 0 errors"),
+            "{summary}"
+        );
+        assert_eq!(std::fs::read(to.join("sranibro.toml")).unwrap(), b"cfg");
+        assert_eq!(
+            std::fs::read(to.join("sranibro_calib_xr5.toml")).unwrap(),
+            b"new calib"
+        );
+        assert_eq!(
+            std::fs::read(to.join("brow_data/brow.bin")).unwrap(),
+            b"brow"
+        );
+        assert_eq!(
+            std::fs::read(to.join("calibration-recordings/x")).unwrap(),
+            b"rec"
+        );
+        assert!(from.join("sranibro.toml.imported").is_file());
+        assert!(from.join("sranibro_calib_xr5.toml.imported").is_file());
+        assert!(!from.join("sranibro.toml").exists());
+        assert!(
+            from.join("brow_data/brow.bin").is_file(),
+            "source data is never deleted"
+        );
+        assert!(import_portable_data_from(&from, &to).is_none());
+        assert!(import_portable_data_from(&to, &to).is_none());
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
