@@ -47,6 +47,20 @@ fn main() {
     }
 
     install_diagnostics();
+    if let Some((summary, settings_error)) = sranibro_rs::config::import_portable_data() {
+        log_diag(&summary);
+        // Carrying on would create default settings, and the next launch would keep those.
+        if let Some(error) = settings_error {
+            rfd::MessageDialog::new()
+                .set_title("SRanibro could not import your settings")
+                .set_description(format!(
+                    "Could not import your settings: {error}\nClose anything using that file, or move it away, then start SRanibro again."
+                ))
+                .set_level(rfd::MessageLevel::Error)
+                .show();
+            std::process::exit(1);
+        }
+    }
     match std::env::args().nth(1).as_deref() {
         #[cfg(all(target_os = "linux", feature = "xr5-only"))]
         Some("xr5-check") => {
