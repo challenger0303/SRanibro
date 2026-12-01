@@ -221,8 +221,48 @@ fn exe_dir() -> Option<PathBuf> {
         .and_then(|exe| exe.parent().map(Path::to_path_buf))
 }
 
-fn bundled_brow_model_path() -> Option<PathBuf> {
-    exe_dir().and_then(|dir| bundled_brow_model_path_in(&dir))
+fn brow_model_path_in(
+    explicit: Option<PathBuf>,
+    base: &Path,
+    exe_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    explicit
+        .clone()
+        .filter(|p| p.is_file())
+        .or_else(|| Some(base.join("brow_data").join("brow.bin")).filter(|p| p.is_file()))
+        .or_else(|| exe_dir.and_then(bundled_brow_model_path_in))
+        .or(explicit)
+}
+
+fn wide_model_path_in(explicit: PathBuf, base: &Path) -> PathBuf {
+    if explicit.is_file() {
+        return explicit;
+    }
+    let models = base.join("wide_data").join("models");
+    if let Some(same) = explicit
+        .file_name()
+        .map(|n| models.join(n))
+        .filter(|p| p.is_file())
+    {
+        return same;
+    }
+    let newest = std::fs::read_dir(&models)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let ms: u64 = name
+                .strip_prefix("wide-")?
+                .strip_suffix(".bin")?
+                .split('-')
+                .next()?
+                .parse()
+                .ok()?;
+            e.path().is_file().then_some((ms, name, e.path()))
+        })
+        .max_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+    newest.map(|(_, _, p)| p).unwrap_or(explicit)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -1311,18 +1351,15 @@ impl Config {
     }
 
     pub fn brow_model_path(&self) -> Option<PathBuf> {
-        let explicit = self
-            .assets
-            .brow_model
-            .as_ref()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from);
-        explicit.or_else(bundled_brow_model_path)
+        brow_model_path_in(
+            nonempty(&self.assets.brow_model).map(PathBuf::from),
+            &base_dir(),
+            exe_dir().as_deref(),
+        )
     }
 
     pub fn wide_model_path(&self) -> Option<PathBuf> {
-        nonempty(&self.assets.wide_model).map(PathBuf::from)
+        nonempty(&self.assets.wide_model).map(|p| wide_model_path_in(PathBuf::from(p), &base_dir()))
     }
 
     pub fn python_exe_path(&self) -> Option<PathBuf> {
@@ -1932,10 +1969,13 @@ mod tests {
 
     #[test]
     fn explicit_eyebrow_model_override_wins_without_requiring_discovery() {
+        let root = fresh_dir("explicit_brow");
+        let explicit = root.join("personal-eyebrow.bin");
+        put(&explicit, b"mine");
         let mut config = Config::default();
-        let explicit = PathBuf::from(r"D:\models\personal-eyebrow.bin");
         config.assets.brow_model = Some(explicit.to_string_lossy().into_owned());
         assert_eq!(config.brow_model_path(), Some(explicit));
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -1975,6 +2015,51 @@ mod tests {
         );
         assert!(import_portable_data_from(&from, &to).is_none());
         assert!(import_portable_data_from(&to, &to).is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn brow_fallback_order() {
+        let root = fresh_dir("brow_fallback");
+        let (base, exe) = (root.join("data"), root.join("exe"));
+        let dead = root.join("gone/brow.bin");
+        let bundled = exe.join("eyebrow.bin");
+        put(&bundled, b"generic");
+        assert_eq!(
+            brow_model_path_in(Some(dead.clone()), &base, Some(&exe)),
+            Some(bundled.clone())
+        );
+        let trained = base.join("brow_data/brow.bin");
+        put(&trained, b"trained");
+        assert_eq!(
+            brow_model_path_in(Some(dead.clone()), &base, Some(&exe)),
+            Some(trained.clone())
+        );
+        assert_eq!(brow_model_path_in(None, &base, Some(&exe)), Some(trained));
+        assert_eq!(
+            brow_model_path_in(Some(dead.clone()), &root.join("empty"), None),
+            Some(dead)
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn wide_fallback_same_name_then_newest_by_name() {
+        let root = fresh_dir("wide_fallback");
+        let models = root.join("wide_data/models");
+        let dead = root.join("gone/wide-100-1.bin");
+        put(&models.join("wide-200-1.bin"), b"a");
+        put(&models.join("wide-1000-1.bin"), b"b");
+        put(&models.join("wide-300-1.bin"), b"c");
+        assert_eq!(
+            wide_model_path_in(dead.clone(), &root),
+            models.join("wide-1000-1.bin")
+        );
+        put(&models.join("wide-100-1.bin"), b"same");
+        assert_eq!(
+            wide_model_path_in(dead, &root),
+            models.join("wide-100-1.bin")
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 

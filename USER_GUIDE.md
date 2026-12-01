@@ -38,7 +38,7 @@ Download **`SRanibro-v0.1.11-beta-Windows.zip`** from the official release and e
 - `licenses/` — dependency notices
 - `README.txt` — quick instructions
 
-Keep `eyebrow.bin` beside the executable. If you have already selected a personal eyebrow model, that model takes priority.
+Keep `eyebrow.bin` beside the executable. SRanibro picks the eyebrow model in this order: the file selected in Settings (if it still exists), then your own trained model `brow_data\brow.bin` in the data folder, then the bundled `eyebrow.bin`. A trained model is used even when the setting is blank. To go back to the generic model, delete or rename `brow_data\brow.bin`, or select the bundled `eyebrow.bin` in Settings.
 
 Keep `models` and `model-runtime` beside the EXE, including when updating. A blank XR5 model selection uses the bundled model; a previously selected custom file is kept. Other eyelid paths need the SRanipal model separately. See "First launch" for setup instructions.
 
@@ -55,6 +55,7 @@ Before upgrading, keep a copy of your settings folder:
 All settings, calibrations, eyebrow and EyeWide training data, trained models, recordings, backups and logs live in one per-user folder: `%APPDATA%\SRanibro\` on Windows, `~/.config/SRanibro/` on Linux (or `$XDG_CONFIG_HOME/SRanibro/`). Every install uses it, so switching or updating installs keeps your data.
 
 - **Old portable installs.** If an EXE still has `sranibro*.toml` beside it, its settings and data folders are copied into the data folder the first time it starts (only if that folder is writable). Nothing already in the data folder is overwritten, and nothing is deleted. Afterwards the old tomls are renamed to `*.imported`. If something already in the data folder was kept, the log line says how many; the old file is still there as `*.imported`. If some files fail to copy, the old tomls are not renamed and the import is retried on every launch; the log line names the first error.
+- **Absolute model paths** in imported settings keep pointing at the old folder. Once it is gone, the eyebrow and EyeWide models fall back to their copies in the data folder.
 
 ## 3. Install the VRCFaceTracking module
 
