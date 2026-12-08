@@ -76,6 +76,12 @@ fn dir_writable(dir: &Path) -> bool {
 }
 
 fn resolve_base_dir() -> PathBuf {
+    // Tests must not see (or write to) the developer's real data folder and its SRanipal/vr_eyebrow.
+    if cfg!(test) {
+        let dir = std::env::temp_dir().join(format!("SRanibro-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        return dir;
+    }
     #[cfg(target_os = "linux")]
     {
         for base in linux_config_candidates(
