@@ -3679,19 +3679,26 @@ impl App {
     }
 
     fn sync_steamvr_dashboard(&mut self) {
-        let results = *self.tele.results.lock().unwrap();
-        let openness =
-            results.map(|r| r.openness_valid.then(|| (r.openness.clamp(0.0, 1.0) * 100.0) as u8));
-        self.vr_research_overlay.dashboard(VrDashboardState {
-            enabled: self.config.ui.steamvr_dashboard,
-            autostart: self.config.ui.steamvr_autostart,
-            device: self.pipeline.device_key.clone(),
-            tracking: !self.pipeline.paused.load(Ordering::Relaxed),
-            input_hz: self.rates[0].max(self.rates[2]).round() as u16,
-            output_hz: self.rates[4].round() as u16,
-            openness,
-            busy: self.guided_capture_running(),
-        });
+        // Disabled: send one fixed state so live values don't wake the worker every frame.
+        let state = if self.config.ui.steamvr_dashboard {
+            let results = *self.tele.results.lock().unwrap();
+            VrDashboardState {
+                enabled: true,
+                autostart: self.config.ui.steamvr_autostart,
+                device: self.pipeline.device_key.clone(),
+                tracking: !self.pipeline.paused.load(Ordering::Relaxed),
+                input_hz: self.rates[0].max(self.rates[2]).round() as u16,
+                output_hz: self.rates[4].round() as u16,
+                openness: results.map(|r| {
+                    r.openness_valid
+                        .then(|| (r.openness.clamp(0.0, 1.0) * 100.0) as u8)
+                }),
+                busy: self.guided_capture_running(),
+            }
+        } else {
+            VrDashboardState::default()
+        };
+        self.vr_research_overlay.dashboard(state);
         for action in self.vr_research_overlay.take_dashboard_actions() {
             if self.guided_capture_running() {
                 continue;
