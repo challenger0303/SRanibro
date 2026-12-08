@@ -23,7 +23,7 @@ You do not need a long calibration sequence to get started. Wear the headset nor
 | PlayStation VR2 | SRanipal, plus PSVR2Toolkit and a running SteamVR session. The PlayStation VR2 App alone is not enough. |
 | Pimax Dream Air / SE (XR5, beta) | Nothing with the XR5 native model. SRanipal for the image-transform path. |
 
-SRanibro cannot include SRanipal. It comes free with **VIVE Console for SteamVR** on Steam; use a copy you are entitled to. PSVR2Toolkit replaces Sony's SteamVR driver and its releases are pre-releases, so installing it is your call.
+SRanibro cannot include SRanipal. It comes free with **VIVE Console for SteamVR** on Steam; use a copy you are entitled to. Click **Install via Steam** in Settings → Setup and confirm in Steam; on Linux, first turn on Steam → Settings → Compatibility → Enable Steam Play for all other titles. SRanibro finds it automatically when you switch back. PSVR2Toolkit replaces Sony's SteamVR driver and its releases are pre-releases, so installing it is your call.
 
 **Python and PyTorch are not needed to run SRanibro.** They are only for training your own eyebrow model, and Setup can install them into the data folder.
 

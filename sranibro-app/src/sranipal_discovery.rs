@@ -1,8 +1,7 @@
-
 use std::collections::{HashSet, VecDeque};
-use std::path::{Path, PathBuf};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
 #[cfg(windows)]
 use std::process::Command;
 
@@ -38,13 +37,13 @@ pub fn resolve(candidate: &Path) -> Option<PathBuf> {
 
 pub fn discover() -> Option<Found> {
     for (path, source) in direct_candidates() {
-        if let Some(root) = resolve(&path) {
+        if let Some(root) = resolve(&path).and_then(usable) {
             return Some(Found { root, source });
         }
     }
 
     for path in uninstall_registry_candidates() {
-        if let Some(root) = resolve(&path) {
+        if let Some(root) = resolve(&path).and_then(usable) {
             return Some(Found {
                 root,
                 source: "installed-program registry",
@@ -53,7 +52,9 @@ pub fn discover() -> Option<Found> {
     }
 
     for root in user_search_roots() {
-        if let Some(found) = bounded_find(&root, USER_SEARCH_MAX_DEPTH, USER_SEARCH_MAX_DIRS) {
+        if let Some(found) =
+            bounded_find(&root, USER_SEARCH_MAX_DEPTH, USER_SEARCH_MAX_DIRS).and_then(usable)
+        {
             return Some(Found {
                 root: found,
                 source: "limited user-folder search",
@@ -61,6 +62,74 @@ pub fn discover() -> Option<Found> {
         }
     }
     None
+}
+
+/// Keeps only a model whose weights match what EyeNet expects, so a different SRanipal
+/// version is skipped here instead of failing when tracking starts.
+/// shortcut: a rejected copy just stays missing with no message, add one if users hit it.
+fn usable(root: PathBuf) -> Option<PathBuf> {
+    let map =
+        crate::ml::tvm_params::parse_map(crate::config::model_path_in(&root).to_str()?).ok()?;
+    crate::ml::eye_net::EyeNet::new(map).ok().map(|_| root)
+}
+
+/// Steam install folders; VIVE Console (app 1635730) goes into one of their libraries.
+pub(crate) fn steam_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    #[cfg(target_os = "linux")]
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        for relative in [
+            ".steam/steam",
+            ".local/share/Steam",
+            ".var/app/com.valvesoftware.Steam/.local/share/Steam",
+        ] {
+            roots.push(home.join(relative));
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Ok(output) = Command::new(system_executable("reg.exe"))
+            .args(["query", r"HKCU\Software\Valve\Steam", "/v", "SteamPath"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            for line in String::from_utf8_lossy(&output.stdout).lines() {
+                if let Some((_, value)) = line.split_once("REG_SZ") {
+                    roots.push(PathBuf::from(value.trim()));
+                }
+            }
+        }
+        for env_name in ["ProgramFiles(x86)", "ProgramFiles"] {
+            if let Some(base) = std::env::var_os(env_name) {
+                roots.push(PathBuf::from(base).join("Steam"));
+            }
+        }
+    }
+    roots
+}
+
+/// Library folders listed in Steam's `libraryfolders.vdf` (other drives included).
+fn library_paths(vdf: &str) -> Vec<PathBuf> {
+    vdf.lines()
+        .filter(|line| line.trim().starts_with("\"path\""))
+        .filter_map(|line| line.rsplit('"').nth(1))
+        .map(|path| PathBuf::from(path.replace(r"\\", r"\")))
+        .collect()
+}
+
+fn steam_candidates(roots: &[PathBuf]) -> Vec<PathBuf> {
+    let sranipal: PathBuf = ["steamapps", "common", "VIVEDriver", "App", "SRanipal"]
+        .iter()
+        .collect();
+    roots
+        .iter()
+        .flat_map(|root| {
+            let vdf = std::fs::read_to_string(root.join("steamapps").join("libraryfolders.vdf"))
+                .unwrap_or_default();
+            std::iter::once(root.clone()).chain(library_paths(&vdf))
+        })
+        .map(|library| library.join(&sranipal))
+        .collect()
 }
 
 #[cfg(windows)]
@@ -133,6 +202,9 @@ fn direct_candidates() -> Vec<(PathBuf, &'static str)> {
                 push(PathBuf::from(line.trim()), "PATH");
             }
         }
+    }
+    for path in steam_candidates(&steam_roots()) {
+        push(path, "Steam (VIVE Console)");
     }
     const RELATIVE_CANDIDATES: &[&str] = &[
         "SRanipal",
@@ -379,5 +451,56 @@ mod tests {
         std::fs::write(root.join(MODEL_REL), b"model").unwrap();
         assert_eq!(bounded_find(&outer, 3, 32), Some(root));
         let _ = std::fs::remove_dir_all(outer);
+    }
+
+    #[test]
+    fn placeholder_model_is_not_usable() {
+        let root = fixture();
+        assert_eq!(resolve(&root), Some(root.clone()));
+        assert_eq!(usable(root.clone()), None);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn reads_steam_library_paths() {
+        let windows = "\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"C:\\\\Program Files (x86)\\\\Steam\"\n\t\t\"label\"\t\t\"\"\n\t}\n\t\"1\"\n\t{\n\t\t\"path\"\t\t\"D:\\\\SteamLibrary\"\n\t}\n}\n";
+        assert_eq!(
+            library_paths(windows),
+            [
+                PathBuf::from(r"C:\Program Files (x86)\Steam"),
+                PathBuf::from(r"D:\SteamLibrary")
+            ]
+        );
+        let linux = "\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"/home/u/.local/share/Steam\"\n\t}\n}\n";
+        assert_eq!(
+            library_paths(linux),
+            [PathBuf::from("/home/u/.local/share/Steam")]
+        );
+    }
+
+    #[test]
+    fn finds_vive_console_in_a_second_steam_library() {
+        let base =
+            std::env::temp_dir().join(format!("sranibro_sranipal_steam_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let steam = base.join("Steam");
+        let library = base.join("Library");
+        let root = library.join("steamapps/common/VIVEDriver/App/SRanipal");
+        std::fs::create_dir_all(root.join(MODEL_REL).parent().unwrap()).unwrap();
+        std::fs::write(root.join(MODEL_REL), b"model").unwrap();
+        std::fs::create_dir_all(steam.join("steamapps")).unwrap();
+        std::fs::write(
+            steam.join("steamapps/libraryfolders.vdf"),
+            format!(
+                "\"libraryfolders\"\n{{\n\t\"1\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t}}\n}}\n",
+                library.display()
+            ),
+        )
+        .unwrap();
+        let found = steam_candidates(&[steam])
+            .iter()
+            .find_map(|path| resolve(path));
+        assert_eq!(found, Some(root));
+        let _ = std::fs::remove_dir_all(base);
     }
 }

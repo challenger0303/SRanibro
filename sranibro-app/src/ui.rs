@@ -16547,7 +16547,7 @@ impl App {
                         AssetFix::OpenUrl(_) => button(ui, "Get", true, item.fix),
                         AssetFix::FindSranipal => {
                             button(ui, if searching { "Searching..." } else { "Find" }, !searching, item.fix);
-                            button(ui, "Get SRanipal", true, AssetFix::OpenUrl(crate::config::VIVE_CONSOLE_URL));
+                            button(ui, "Install via Steam", true, AssetFix::OpenUrl(crate::config::VIVE_CONSOLE_INSTALL_URL));
                         }
                         AssetFix::InstallVrcftModule => {
                             button(ui, if item.present { "Reinstall" } else { "Install" }, true, item.fix)
@@ -16602,7 +16602,25 @@ impl App {
         let confirmed = self.setup_confirm.take() == Some(fix);
         match fix {
             AssetFix::None => {}
-            AssetFix::OpenUrl(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
+            AssetFix::OpenUrl(url) if url.starts_with("http") => ctx.open_url(egui::OpenUrl::new_tab(url)),
+            AssetFix::OpenUrl(url) => {
+                // A steam:// link without Steam only gets an OS error; the store page lets them get Steam.
+                let store = egui::OpenUrl::new_tab(crate::config::VIVE_CONSOLE_URL);
+                if !crate::sranipal_discovery::steam_roots().iter().any(|root| root.is_dir()) {
+                    ctx.open_url(store);
+                    return;
+                }
+                let opener = if cfg!(windows) { "explorer" } else { "xdg-open" };
+                match std::process::Command::new(opener).arg(url).spawn() {
+                    Ok(mut child) => {
+                        std::thread::spawn(move || child.wait());
+                    }
+                    Err(e) => {
+                        self.reload_msg = Some((format!("Could not open Steam ({e}); opened the store page instead."), ERR));
+                        ctx.open_url(store);
+                    }
+                }
+            }
             AssetFix::FindSranipal => self.start_sranipal_discovery(ctx, true, false),
             AssetFix::InstallVrcftModule => {
                 let Some(dest) = crate::setup_install::vrcft_module_dir() else {

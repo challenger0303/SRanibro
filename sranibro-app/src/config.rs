@@ -939,11 +939,13 @@ pub enum AssetFix {
     OpenUrl(&'static str),
     InstallVrcftModule,
     InstallTrainingEnv,
-    /// Search for an installed SRanipal; the card also links `VIVE_CONSOLE_URL`.
+    /// Search for an installed SRanipal; the card also links `VIVE_CONSOLE_INSTALL_URL`.
     FindSranipal,
 }
 
 pub const VIVE_CONSOLE_URL: &str = "https://store.steampowered.com/app/1635730/";
+/// Asks Steam to install VIVE Console; `VIVE_CONSOLE_URL` is the fallback without Steam.
+pub const VIVE_CONSOLE_INSTALL_URL: &str = "steam://install/1635730";
 pub const PSVR2_TOOLKIT_URL: &str = "https://github.com/BnuuySolutions/PSVR2Toolkit/releases";
 
 impl Config {
@@ -1486,9 +1488,16 @@ impl Config {
                 present: exists(&ml),
                 path: ml,
                 required: true,
-                gates: "Eyelid tracking needs it. Install VIVE Console for SteamVR (free on Steam), \
-                        then Find; or put the SRanipal folder in the data folder."
-                    .into(),
+                gates: if cfg!(target_os = "linux") {
+                    "Eyelid tracking needs it. First turn on Steam → Settings → Compatibility → \
+                     Enable Steam Play for all other titles. Then click Install via Steam (VIVE \
+                     Console for SteamVR, free) and accept in Steam; SRanibro finds it when you \
+                     switch back."
+                } else {
+                    "Eyelid tracking needs it. Click Install via Steam (VIVE Console for SteamVR, \
+                     free) and accept in Steam; SRanibro finds it when you switch back."
+                }
+                .into(),
                 fix: AssetFix::FindSranipal,
             });
         }

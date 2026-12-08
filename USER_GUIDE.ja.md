@@ -23,7 +23,7 @@ SRanibroは、対応VR HMDのアイカメラ映像を使い、まぶた・見開
 | PlayStation VR2 | SRanipal、PSVR2Toolkit、起動中のSteamVR。PlayStation VR2 Appだけでは動きません。 |
 | Pimax Dream Air / SE（XR5、ベータ） | XR5専用モデルなら不要。image transform経路ではSRanipal。 |
 
-SRanipalはSRanibroに同梱できません。Steamの**VIVE Console for SteamVR**に無料で含まれているので、利用権のあるものを使ってください。PSVR2ToolkitはSonyのSteamVRドライバーを置き換え、リリースはプレリリース版です。導入するかはご自身で判断してください。
+SRanipalはSRanibroに同梱できません。Steamの**VIVE Console for SteamVR**に無料で含まれているので、利用権のあるものを使ってください。設定 → Setupで**Install via Steam**をクリックし、Steamで確定してください。Linuxでは先にSteam → 設定 → 互換性 → 「他のすべてのタイトルでSteam Playを有効化」をオンにしてください。SRanibroに戻ると自動で見つかります。PSVR2ToolkitはSonyのSteamVRドライバーを置き換え、リリースはプレリリース版です。導入するかはご自身で判断してください。
 
 **SRanibroの実行にPythonとPyTorchは不要です。**自分のまゆモデルを学習する場合だけ必要で、Setupからデータフォルダーに導入できます。
 
