@@ -2465,6 +2465,17 @@ mod app {
 #[cfg(windows)]
 fn main() -> eframe::Result<()> {
     match std::env::args().nth(1).as_deref() {
+        Some(cmd @ ("service-setup" | "service-undo")) => {
+            let result = if cmd == "service-setup" {
+                sranibro_rs::platform::service_setup()
+            } else {
+                sranibro_rs::platform::service_undo()
+            };
+            if let Err(error) = &result {
+                eprintln!("[{cmd}] {error}");
+            }
+            std::process::exit(if result.is_ok() { 0 } else { 1 });
+        }
         Some("custom") => {
             sranibro_rs::platform::cmd_custom();
             return Ok(());
