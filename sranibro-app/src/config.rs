@@ -269,6 +269,15 @@ fn vr_eyebrow_dir_in(base: &Path) -> Option<PathBuf> {
     Some(base.join("vr_eyebrow")).filter(|d| d.join("train.py").is_file())
 }
 
+/// The chosen Python if it exists, else the vr_eyebrow venv, else the chosen (dead) path.
+pub fn python_exe_in(explicit: Option<PathBuf>, vr_eyebrow: Option<&Path>) -> Option<PathBuf> {
+    explicit
+        .clone()
+        .filter(|p| p.is_file())
+        .or_else(|| vr_eyebrow.and_then(venv_python_in))
+        .or(explicit)
+}
+
 pub fn venv_python_in(vr_eyebrow: &Path) -> Option<PathBuf> {
     let venv = vr_eyebrow.join(".venv");
     Some(if cfg!(windows) {
@@ -1349,13 +1358,18 @@ impl Config {
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
         };
-        if let Some(m) = nonempty(&self.assets.ml_model) {
-            return Some(PathBuf::from(m));
-        }
-        match nonempty(&self.assets.sranipal_dir) {
+        let explicit = nonempty(&self.assets.ml_model).map(PathBuf::from);
+        let folder = match nonempty(&self.assets.sranipal_dir) {
             Some(d) => Some(model_path_in(Path::new(&d))),
             None => dropped_sranipal_model_in(&base_dir()),
-        }
+        };
+        // A dead ml_model falls back to a model that exists, else stays as reported.
+        explicit
+            .clone()
+            .filter(|p| p.is_file())
+            .or_else(|| folder.clone().filter(|p| p.is_file()))
+            .or(explicit)
+            .or(folder)
     }
 
     pub fn tobii_runtime_path(&self) -> Option<PathBuf> {
@@ -1399,7 +1413,10 @@ impl Config {
     }
 
     pub fn python_exe_path(&self) -> Option<PathBuf> {
-        nonempty(&self.assets.python_exe).map(PathBuf::from)
+        python_exe_in(
+            nonempty(&self.assets.python_exe).map(PathBuf::from),
+            self.vr_eyebrow_dir_path().as_deref(),
+        )
     }
 
     pub fn vr_eyebrow_dir_path(&self) -> Option<PathBuf> {
@@ -1430,9 +1447,15 @@ impl Config {
         write_atomic(path, text.as_bytes())
     }
 
+    /// Items for the configured device; before an adapter exists `auto` means unknown.
     pub fn check_assets(&self) -> Vec<AssetStatus> {
+        self.check_assets_for(&self.hmd.device)
+    }
+
+    /// Items for `device`, e.g. the running device from `running_device_key`.
+    pub fn check_assets_for(&self, device: &str) -> Vec<AssetStatus> {
         let exists = |p: &Option<PathBuf>| p.as_ref().map(|p| p.is_file()).unwrap_or(false);
-        let device = canonical_device_key(&self.hmd.device);
+        let device = canonical_device_key(device);
         let xr5 = device == "pimax_xr5" || (XR5_ONLY_BUILD && device == "auto");
         #[cfg(feature = "external-eyelid-model")]
         let xr5_native = xr5 && self.xr5_research.enabled && self.xr5_research.avatar;
@@ -1493,8 +1516,8 @@ impl Config {
         }
 
         // Only offered with vr_eyebrow present: it is what the environment is for.
-        if let Some(veb) = self.vr_eyebrow_dir_path().filter(|d| d.join("train.py").is_file()) {
-            let python = self.python_exe_path().or_else(|| venv_python_in(&veb));
+        if self.vr_eyebrow_dir_path().is_some_and(|d| d.join("train.py").is_file()) {
+            let python = self.python_exe_path();
             out.push(AssetStatus {
                 label: "Eyebrow training tools",
                 present: exists(&python),
@@ -2380,7 +2403,11 @@ mod tests {
         let mut c = Config::default();
         #[cfg(all(target_os = "linux", feature = "xr5-only", feature = "external-eyelid-model"))]
         { c.xr5_research.enabled = false; c.xr5_research.avatar = false; }
-        let missing = c.missing_required();
+        let missing: Vec<_> = c
+            .missing_required()
+            .into_iter()
+            .filter(|a| a.label != "PSVR2Toolkit CAPI") // psvr2-only builds also need it
+            .collect();
         assert_eq!(missing.len(), 1, "only the eye model is user-configurable");
         let labels: Vec<&str> = missing.iter().map(|a| a.label).collect();
         assert!(
@@ -2471,6 +2498,33 @@ mod tests {
         let item = config.check_assets().into_iter().find(|a| a.label == "Eyebrow training tools").unwrap();
         assert!(!item.required && !item.present);
         assert_eq!(item.fix, AssetFix::InstallTrainingEnv);
+    }
+
+    #[test]
+    fn dead_python_exe_falls_back_to_the_venv() {
+        let veb = fresh_dir("setup_dead_python");
+        std::fs::write(veb.join("train.py"), b"").unwrap();
+        let mut config = Config::default();
+        config.assets.vr_eyebrow_dir = Some(veb.to_string_lossy().into_owned());
+        let dead = veb.join("gone").join("python.exe");
+        config.assets.python_exe = Some(dead.to_string_lossy().into_owned());
+        assert_eq!(config.python_exe_path(), Some(dead));
+        let py = if cfg!(windows) { veb.join(".venv/Scripts/python.exe") } else { veb.join(".venv/bin/python") };
+        put(&py, b"");
+        assert_eq!(config.python_exe_path(), Some(py));
+        assert!(config.check_assets().iter().any(|a| a.label == "Eyebrow training tools" && a.present));
+    }
+
+    #[test]
+    #[cfg(not(feature = "psvr2-only"))]
+    fn auto_uses_the_running_device() {
+        let mut config = Config::default();
+        config.hmd.device = "auto".into();
+        let psvr2: Vec<_> = config.check_assets_for(&running_device_key("auto", "psvr2")).iter().map(|a| a.label).collect();
+        assert!(psvr2.contains(&"PSVR2Toolkit CAPI"), "{psvr2:?}");
+        config.ui.inference_enabled = false;
+        let xr5 = config.check_assets_for(&running_device_key("auto", "pimax-xr5"));
+        assert!(!xr5.iter().any(|a| a.label.contains("SRanipal")), "camera-only XR5 needs no model");
     }
 
     #[test]
@@ -2603,6 +2657,21 @@ mod tests {
         c.assets.ml_model = Some("   ".into());
         let p = c.ml_params_path().unwrap();
         assert!(p.ends_with("00-0000.params_opencl.params"));
+    }
+
+    #[test]
+    fn dead_ml_model_falls_back_to_a_found_sranipal_folder() {
+        let root = fresh_dir("dead_ml_model");
+        let found = model_path_in(&root);
+        put(&found, b"w");
+        let mut c = Config::default();
+        c.assets.sranipal_dir = Some(root.to_string_lossy().into_owned());
+        c.assets.ml_model = Some(root.join("gone.params").to_string_lossy().into_owned());
+        assert_eq!(c.ml_params_path(), Some(found));
+        let present = root.join("mine.params");
+        put(&present, b"m");
+        c.assets.ml_model = Some(present.to_string_lossy().into_owned());
+        assert_eq!(c.ml_params_path(), Some(present), "a present ml_model still wins");
     }
 
     #[test]

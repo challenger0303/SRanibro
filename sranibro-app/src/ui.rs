@@ -16207,10 +16207,12 @@ impl App {
                 .unwrap_or_default()
         };
         let veb = found(&self.edit.vr_eyebrow_dir, self.config.vr_eyebrow_dir_path());
-        let py = found(
-            &self.edit.python_exe,
-            crate::config::venv_python_in(std::path::Path::new(&veb)),
-        );
+        let py = crate::config::python_exe_in(
+            Some(self.edit.python_exe.trim()).filter(|s| !s.is_empty()).map(Into::into),
+            Some(std::path::Path::new(&veb)),
+        )
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
         let mut missing: Vec<String> = Vec::new();
         if !has_labels {
             missing.push("record eyebrow expressions".into());
@@ -16454,6 +16456,14 @@ impl App {
         }
     }
 
+    /// Setup items for the running device, so `auto` gets the headset's own items.
+    fn setup_check(&self) -> Vec<crate::config::AssetStatus> {
+        self.config.check_assets_for(&crate::config::running_device_key(
+            &self.config.hmd.device,
+            &self.pipeline.device_key,
+        ))
+    }
+
     /// Re-checks the Setup items when the window gains focus (and on the first frame), so
     /// something installed in another window shows up without a restart.
     fn recheck_setup_on_focus(&mut self, ctx: &egui::Context) {
@@ -16465,14 +16475,12 @@ impl App {
         if !gained || (!self.setup_assets.is_empty() && self.setup_assets.iter().all(|a| a.present)) {
             return;
         }
-        self.setup_assets = self.config.check_assets();
+        self.setup_assets = self.setup_check();
         let sranipal_missing = self
             .setup_assets
             .iter()
             .any(|a| a.fix == crate::config::AssetFix::FindSranipal && !a.present);
-        // An explicit ml_model file wins over any found folder, so searching cannot fix it.
         if sranipal_missing
-            && self.config.assets.ml_model.as_deref().unwrap_or("").trim().is_empty()
             && self.sranipal_discovery_job.is_none()
             && self.reload_job.is_none()
         {
@@ -16484,7 +16492,16 @@ impl App {
         use crate::config::AssetFix;
         if self.setup_training_job && !self.trainer.is_running() {
             self.setup_training_job = false;
-            self.setup_assets = self.config.check_assets();
+            self.setup_assets = self.setup_check();
+            let installed = self
+                .setup_assets
+                .iter()
+                .any(|a| a.fix == AssetFix::InstallTrainingEnv && a.present);
+            self.reload_msg = Some(if installed {
+                ("Training tools installed.".into(), OK)
+            } else {
+                ("Installing training tools failed; see the log under Train & bake.".into(), ERR)
+            });
         }
         let searching = self.sranipal_discovery_job.is_some();
         let training = self.trainer.is_running();
@@ -16594,7 +16611,7 @@ impl App {
                     Ok(_) => (format!("VRCFT module installed in {}. Restart VRCFaceTracking.", dest.display()), OK),
                     Err(e) => (format!("VRCFT module install failed: {e}"), ERR),
                 });
-                self.setup_assets = self.config.check_assets();
+                self.setup_assets = self.setup_check();
             }
             AssetFix::InstallTrainingEnv => {
                 if !confirmed {
@@ -17507,7 +17524,7 @@ impl App {
                 self.last = [0; 5];
                 self.last_t = Instant::now();
                 self.events.push((now_hms(), "Assets reloaded".into(), OK));
-                self.setup_assets = self.config.check_assets();
+                self.setup_assets = self.setup_check();
                 self.reload_msg = Some((startup_notice.unwrap_or_else(|| "reloaded ✓".into()), OK));
             }
             Err(e) => {
