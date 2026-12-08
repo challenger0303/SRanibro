@@ -1516,11 +1516,12 @@ impl Config {
         }
 
         // Only offered with vr_eyebrow present: it is what the environment is for.
-        if self.vr_eyebrow_dir_path().is_some_and(|d| d.join("train.py").is_file()) {
+        if let Some(veb) = self.vr_eyebrow_dir_path().filter(|d| d.join("train.py").is_file()) {
             let python = self.python_exe_path();
+            let installing = veb.join(".venv").join(crate::setup_install::TRAINING_INSTALL_MARKER);
             out.push(AssetStatus {
                 label: "Eyebrow training tools",
-                present: exists(&python),
+                present: exists(&python) && !installing.exists(),
                 path: python,
                 required: false,
                 gates: "Python and PyTorch for Train & bake. Not needed to run SRanibro.".into(),
@@ -2513,6 +2514,20 @@ mod tests {
         put(&py, b"");
         assert_eq!(config.python_exe_path(), Some(py));
         assert!(config.check_assets().iter().any(|a| a.label == "Eyebrow training tools" && a.present));
+    }
+
+    #[test]
+    fn interrupted_training_install_reads_missing() {
+        let veb = fresh_dir("setup_training_marker");
+        std::fs::write(veb.join("train.py"), b"").unwrap();
+        let mut config = Config::default();
+        config.assets.vr_eyebrow_dir = Some(veb.to_string_lossy().into_owned());
+        let py = if cfg!(windows) { veb.join(".venv/Scripts/python.exe") } else { veb.join(".venv/bin/python") };
+        put(&py, b"");
+        let present = |c: &Config| c.check_assets().iter().any(|a| a.label == "Eyebrow training tools" && a.present);
+        assert!(present(&config));
+        put(&veb.join(".venv").join(crate::setup_install::TRAINING_INSTALL_MARKER), b"");
+        assert!(!present(&config));
     }
 
     #[test]

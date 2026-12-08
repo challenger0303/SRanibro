@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 pub const VRCFT_MODULE_GUID: &str = "4d4b786f-e496-4df9-9421-dae811edff06";
 pub const VRCFT_MODULE_ZIP: &str = "SRanibro-VRCFT-module.zip";
+/// In `.venv` while Install runs: a venv that has python but not yet torch must read as missing.
+pub const TRAINING_INSTALL_MARKER: &str = ".sranibro-installing";
 pub const TRAINING_ENV_SIZE: &str = if cfg!(windows) { "about 140 MB" } else { "200+ MB" };
 
 // Pinned uv release; bump the URL and hash together (hash from the release's .sha256 file).
@@ -118,6 +120,8 @@ pub fn install_training_env(log: &JobLog, data: &Path, vr_eyebrow: &Path) -> Res
 
     let venv = vr_eyebrow.join(".venv");
     log.run(&cmd(uv.clone(), &["venv", "--clear", "--managed-python", "--python", "3.12", &s(&venv)]))?;
+    let marker = venv.join(TRAINING_INSTALL_MARKER);
+    std::fs::write(&marker, b"").map_err(|e| format!("{}: {e}", marker.display()))?;
     let python = crate::config::venv_python_in(vr_eyebrow)
         .ok_or_else(|| format!("uv venv did not create {}", venv.display()))?;
     let requirements = vr_eyebrow.join("requirements.txt");
@@ -130,11 +134,9 @@ pub fn install_training_env(log: &JobLog, data: &Path, vr_eyebrow: &Path) -> Res
     }
     // --index (not --index-url): CPU torch comes from the PyTorch index, anything else from PyPI.
     args.extend(["--index", "https://download.pytorch.org/whl/cpu"]);
-    if let Err(e) = log.run(&cmd(uv, &args)) {
-        // `uv venv --clear` just wiped this venv, so dropping it loses nothing and keeps Install offered.
-        let _ = std::fs::remove_dir_all(&venv);
-        return Err(e);
-    }
+    log.run(&cmd(uv, &args))?;
+    // Removed only on success, so a failed or interrupted pip keeps Install offered.
+    std::fs::remove_file(&marker).map_err(|e| format!("{}: {e}", marker.display()))?;
     Ok(python)
 }
 

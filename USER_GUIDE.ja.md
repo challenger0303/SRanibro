@@ -43,7 +43,7 @@ SRanipalはSRanibroに同梱できません。Steamの**VIVE Console for SteamVR
 - `licenses/` — 依存ライブラリのライセンス表記
 - `README.txt` — 簡単な案内
 
-`eyebrow.bin`はexeと同じフォルダーに置いてください。個人用の眉モデルが選択済みなら、そちらが優先されます。
+`eyebrow.bin`はexeと同じフォルダーに置いてください。眉モデルは次の順で選ばれます：Settingsで選択したファイル（存在する場合）、データフォルダー内の自分で学習したモデル`brow_data\brow.bin`、同梱の`eyebrow.bin`。設定が空欄でも、学習済みモデルがあればそちらを使います。汎用モデルに戻すには、`brow_data\brow.bin`を削除するか名前を変えるか、Settingsで同梱の`eyebrow.bin`を選択してください。
 
 更新時も`models`と`model-runtime`をexeと一緒に配置してください。XR5モデルの選択が空欄なら同梱モデルを使い、選択済みの個人ファイルはそのまま保持します。他のまぶた処理ではSRanipalモデルが別途必要です。指定方法は「最初の起動」を参照してください。
 
@@ -55,7 +55,14 @@ exeは未署名のため、SmartScreenの警告が出る場合があります。
 %APPDATA%\SRanibro\
 ```
 
-通常の設定・ログはここに保存されます。ただし、exeの横に書き込み可能な`sranibro.toml`がある場合は、そのフォルダーを使うポータブル動作になります。
+### データフォルダー
+
+設定、キャリブレーション、眉とEyeWideの学習データ、学習済みモデル、録画、バックアップ、ログは、すべてユーザーごとの1つのフォルダーに保存されます。Windowsでは`%APPDATA%\SRanibro\`、Linuxでは`~/.config/SRanibro/`（または`$XDG_CONFIG_HOME/SRanibro/`）です。どのインストールも同じフォルダーを使うため、インストール先を変えたり更新したりしてもデータは引き継がれます。**Settings → Tracking → Models**にフォルダーの場所が表示され、**Open**ボタンで開けます。
+
+- **旧ポータブル版。** exeの横に`sranibro*.toml`が残っている場合、初回起動時にその設定とデータフォルダーがデータフォルダーへコピーされます（データフォルダーが書き込み可能な場合のみ）。データフォルダーにすでにあるものは上書きせず、何も削除しません。コピー後、古いtomlは`*.imported`に名前が変わります。データフォルダー側のファイルを残した場合は、その件数がログに出ます。古いファイルは`*.imported`として残っています。コピーできなかったファイルがある場合は古いtomlの名前を変えず、起動のたびにインポートを再試行します。ログには最初のエラーが出ます。設定のtoml自体をコピーできない場合は、代わりに初期設定を作ってしまわないよう、エラーを表示して起動しません。原因を直してから再度起動してください。
+- **インポートした設定の絶対パス**は、古いフォルダーを指したままです。古いフォルダーがなくなると、眉とEyeWideのモデルはデータフォルダー内のコピーを使います。SRanipalモデルのファイルが見つからない場合はSRanipalフォルダー（Settingsで指定したフォルダー、なければデータフォルダー内の`SRanipal\`）のモデルを、Pythonが見つからない場合は`vr_eyebrow`フォルダー内の`.venv`を使います。SRanipalと`vr_eyebrow`のフォルダーのパス自体は切り替わらず、どちらのフォルダーもコピーされません。古いフォルダーを削除する前に、`SRanipal\`と`vr_eyebrow\`をデータフォルダーへ移し、Settingsのそれらの欄を空にしてください。
+- **SRanipalモデル。** 利用権のある`SRanipal`フォルダーをデータフォルダーに入れてください（`<データフォルダー>\SRanipal\model\...`）。SettingsのSRanipalのパスが空欄なら自動で見つかります。
+- **まゆ学習用ツール。** `vr_eyebrow`プロジェクトをデータフォルダーに入れ（`<データフォルダー>\vr_eyebrow\train.py`）、そこにPython環境を作ります：`python -m venv .venv`の後、`.venv\Scripts\pip install torch ...`（Linuxでは`.venv/bin/pip`）。Training toolsの欄が空欄なら、Train & bakeが両方を自動で見つけます。venvはその場所で作ってください。別の場所からコピーしたvenvは動きません。または、`train.py`を置いた後に**Settings → Setup**の*Eyebrow training tools*にある**Install**を押すと、uv、Python 3.12、CPU版PyTorch（Windowsで約140 MB、Linuxで200 MB以上）をダウンロードして`.venv`を作ります。
 
 ## 3. VRCFaceTrackingモジュールの導入
 

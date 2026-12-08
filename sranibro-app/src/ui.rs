@@ -16271,6 +16271,7 @@ impl App {
                     match self.trainer.start(inputs) {
                         Ok(()) => {
                             self.train_applied = false;
+                            self.setup_training_job = false;
                             self.events.push((
                                 now_hms(),
                                 "Eyebrow training started".into(),
