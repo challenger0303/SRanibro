@@ -1786,7 +1786,8 @@ fn import_portable_data_from(from: &Path, to: &Path) -> Option<(String, Option<S
             import_tree(&src, &to.join(dir), &mut tally);
         }
     }
-    if tally.errors == 0 {
+    // Only a settings error retries: re-running import_tree would bring back data deleted since.
+    if settings_error.is_none() {
         for (_, path) in &states {
             let mut marked = path.as_os_str().to_owned();
             marked.push(".imported");
@@ -2160,6 +2161,21 @@ mod tests {
         assert_eq!(settings_error, None);
         assert_eq!(std::fs::read(to.join("sranibro.toml")).unwrap(), b"cfg");
         assert!(from.join("sranibro.toml.imported").is_file());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn portable_import_marks_sources_despite_a_failed_data_file() {
+        let root = fresh_dir("portable_import_data_fail");
+        let (from, to) = (root.join("old"), root.join("new"));
+        put(&from.join("sranibro.toml"), b"cfg");
+        put(&from.join("brow_data/brow.bin"), b"brow");
+        std::fs::create_dir_all(to.join(format!("brow_data/brow.bin.tmp-{}", std::process::id()))).unwrap();
+
+        let (summary, settings_error) = import_portable_data_from(&from, &to).unwrap();
+        assert_eq!(settings_error, None);
+        assert!(summary.contains("1 errors"), "{summary}");
+        assert!(from.join("sranibro.toml.imported").is_file(), "no retry on later launches");
         let _ = std::fs::remove_dir_all(root);
     }
 
