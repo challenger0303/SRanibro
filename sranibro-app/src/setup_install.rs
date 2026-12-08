@@ -130,7 +130,11 @@ pub fn install_training_env(log: &JobLog, data: &Path, vr_eyebrow: &Path) -> Res
     }
     // --index (not --index-url): CPU torch comes from the PyTorch index, anything else from PyPI.
     args.extend(["--index", "https://download.pytorch.org/whl/cpu"]);
-    log.run(&cmd(uv, &args))?;
+    if let Err(e) = log.run(&cmd(uv, &args)) {
+        // `uv venv --clear` just wiped this venv, so dropping it loses nothing and keeps Install offered.
+        let _ = std::fs::remove_dir_all(&venv);
+        return Err(e);
+    }
     Ok(python)
 }
 

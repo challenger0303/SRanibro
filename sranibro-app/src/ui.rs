@@ -15284,15 +15284,18 @@ impl App {
         }
     }
 
-    fn apply_gaze_source_and_reload(&mut self, source: GazeSource) {
+    /// Saves only the field `set` touches; other Settings edits stay pending.
+    fn apply_only_and_reload(&mut self, set: impl Fn(&mut SettingsEdit)) {
         let mut pending_settings = self.edit.clone();
-        let mut source_only = SettingsEdit::from_cfg(&self.config);
-        source_only.gaze_source = source;
-        self.edit = source_only;
+        self.edit = SettingsEdit::from_cfg(&self.config);
+        set(&mut self.edit);
         self.apply_and_reload();
-        pending_settings.gaze_source = source;
+        set(&mut pending_settings);
         self.edit = pending_settings;
+    }
 
+    fn apply_gaze_source_and_reload(&mut self, source: GazeSource) {
+        self.apply_only_and_reload(|e| e.gaze_source = source);
         if let Some((message, color)) = self.reload_msg.clone() {
             self.gaze_center_msg = Some((message, color));
         }
@@ -16400,7 +16403,8 @@ impl App {
             .map(mpsc::Receiver::try_recv);
         match discovery_poll {
             Some(Ok(Some(found))) => {
-                self.edit.sranipal_dir = found.root.to_string_lossy().into_owned();
+                let dir = found.root.to_string_lossy().into_owned();
+                self.edit.sranipal_dir = dir.clone();
                 self.reload_msg = Some((
                     format!("Found SRanipal from {}. Use Apply & reload.", found.source),
                     OK,
@@ -16412,7 +16416,7 @@ impl App {
                     || self.geometry_evidence_locked()
                     || self.brow.is_running();
                 if self.sranipal_apply_found && !capturing {
-                    self.apply_and_reload();
+                    self.apply_only_and_reload(|e| e.sranipal_dir = dir.clone());
                 }
             }
             Some(Ok(None)) => {
@@ -16498,11 +16502,7 @@ impl App {
         if self.setup_training_job && !self.trainer.is_running() {
             self.setup_training_job = false;
             self.setup_assets = self.setup_check();
-            let installed = self
-                .setup_assets
-                .iter()
-                .any(|a| a.fix == AssetFix::InstallTrainingEnv && a.present);
-            self.reload_msg = Some(if installed {
+            self.reload_msg = Some(if matches!(self.trainer.status(), TrainStatus::Done { .. }) {
                 ("Training tools installed.".into(), OK)
             } else {
                 ("Installing training tools failed; see the log under Train & bake.".into(), ERR)
