@@ -65,7 +65,7 @@ exeは未署名のため、SmartScreenの警告が出る場合があります。
 %APPDATA%\VRCFaceTracking\CustomLibs\4d4b786f-e496-4df9-9421-dae811edff06\
 ```
 
-その中へ`SRanibro.dll`、`module.json`、`config.json`の3ファイルを入れます。ZIPをそのまま置くのではなく、中身をコピーしてください。**Settings → Setup**の*VRCFT module*にある**Install**を押すと、この作業を自動で行います。更新時は先にVRCFTを閉じてください。
+その中へ`SRanibro.dll`、`module.json`、`config.json`の3ファイルを入れます。ZIPをそのまま置くのではなく、中身をコピーしてください。**Settings → Setup**の*VRCFT module*にある**Install**を押すと、この作業を自動で行います。SRanibroを更新した後は、VRCFTを閉じてから**Reinstall**を押すとモジュールも更新されます。
 
 SRanibroを起動してからVRCFTを起動し、Eye Moduleに`SRanibro`が表示されることを確認します。同梱モジュールは目用の枠を使うため、Vive Facial Trackerなど別の顔トラッカーと併用できます。
 

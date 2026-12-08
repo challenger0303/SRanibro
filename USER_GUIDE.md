@@ -72,7 +72,7 @@ Extract `SRanibro-VRCFT-module.zip` and create this folder:
 %APPDATA%\VRCFaceTracking\CustomLibs\4d4b786f-e496-4df9-9421-dae811edff06\
 ```
 
-Copy `SRanibro.dll`, `module.json` and `config.json` into it. Copy the contents, not the unopened ZIP. Or press **Install** next to *VRCFT module* in **Settings → Setup**, which does this for you; close VRCFT first when updating.
+Copy `SRanibro.dll`, `module.json` and `config.json` into it. Copy the contents, not the unopened ZIP. Or press **Install** next to *VRCFT module* in **Settings → Setup**, which does this for you; to update the module after upgrading SRanibro, close VRCFT and press **Reinstall**.
 
 Start SRanibro, then start VRCFT. Its Eye Module should report `SRanibro`. The bundled module uses the eye-provider slot, leaving a separate facial tracker such as Vive Facial Tracker available.
 

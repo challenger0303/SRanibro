@@ -16526,7 +16526,8 @@ impl App {
                     if !item.required {
                         ui.label(label("optional"));
                     }
-                    if item.present {
+                    // A present VRCFT module keeps its button so an upgrade can replace it.
+                    if item.present && item.fix != AssetFix::InstallVrcftModule {
                         return;
                     }
                     let mut button = |ui: &mut egui::Ui, text: &str, enabled: bool, fix: AssetFix| {
@@ -16541,7 +16542,9 @@ impl App {
                             button(ui, if searching { "Searching..." } else { "Find" }, !searching, item.fix);
                             button(ui, "Get SRanipal", true, AssetFix::OpenUrl(crate::config::VIVE_CONSOLE_URL));
                         }
-                        AssetFix::InstallVrcftModule => button(ui, "Install", true, item.fix),
+                        AssetFix::InstallVrcftModule => {
+                            button(ui, if item.present { "Reinstall" } else { "Install" }, true, item.fix)
+                        }
                         AssetFix::InstallTrainingEnv => {
                             button(ui, if training { "Installing..." } else { "Install" }, !training, item.fix)
                         }
