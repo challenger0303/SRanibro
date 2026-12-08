@@ -38,7 +38,7 @@ SRanipalはSRanibroに同梱できません。Steamの**VIVE Console for SteamVR
 - `SRanibro.exe` — アプリ本体
 - `eyebrow.bin` — 汎用眉モデル
 - `SRanibro-VRCFT-module.zip` — VRCFT用モジュール
-- `models/` — XR5専用まぶたモデル
+- `models/` — XR5専用まぶたモデル（開閉とEyeWide、学習不要）
 - `model-runtime/` — 専用モデルの推論に必要なファイル
 - `licenses/` — 依存ライブラリのライセンス表記
 - `README.txt` — 簡単な案内
@@ -62,7 +62,7 @@ exeは未署名のため、SmartScreenの警告が出る場合があります。
 - **旧ポータブル版。** exeの横に`sranibro*.toml`が残っている場合、初回起動時にその設定とデータフォルダーがデータフォルダーへコピーされます（古いtomlの名前をその場で変えるため、exeのあるフォルダーが書き込み可能な場合のみ）。データフォルダーにすでにあるものは上書きせず、何も削除しません。コピー後、古いtomlは`*.imported`に名前が変わります。データフォルダー側のファイルを残した場合は、その件数がログに出ます。古いファイルは`*.imported`として残っています。コピーできなかったデータファイルがあっても古いtomlの名前は変わり、インポートは再試行しません。ログには失敗した件数と最初のエラーが出ます。そのファイルは古いフォルダーに残っているので、手動でコピーしてください。設定のtoml自体をコピーまたは名前変更できない場合は、代わりに初期設定を作ってしまわないよう、エラーを表示して起動しません。原因を直してから再度起動してください。
 - **インポートした設定の絶対パス**は、古いフォルダーを指したままです。古いフォルダーがなくなると、眉とEyeWideのモデルはデータフォルダー内のコピーを使います。SRanipalモデルのファイルが見つからない場合はSRanipalフォルダー（Settingsで指定したフォルダー、なければデータフォルダー内の`SRanipal\`）のモデルを、Pythonが見つからない場合は`vr_eyebrow`フォルダー内の`.venv`を使います。保存されたSRanipalと`vr_eyebrow`のフォルダーのパスは、そのフォルダーがなくなっていれば起動時に消去され、改めて探します（SRanipalはデータフォルダーとSteam、`vr_eyebrow`はデータフォルダー）。どちらのフォルダーもコピーされません。古いフォルダーを削除する前に、`SRanipal\`と`vr_eyebrow\`をデータフォルダーへ移してください。
 - **SRanipalモデル。** 利用権のある`SRanipal`フォルダーをデータフォルダーに入れてください（`<データフォルダー>\SRanipal\model\...`）。SettingsのSRanipalのパスが空欄なら自動で見つかります。
-- **まゆ学習用ツール。** `vr_eyebrow`プロジェクトをデータフォルダーに入れ（`<データフォルダー>\vr_eyebrow\train.py`）、そこにPython環境を作ります：`python -m venv .venv`の後、`.venv\Scripts\pip install torch ...`（Linuxでは`.venv/bin/pip`）。Training toolsの欄が空欄なら、Train & bakeが両方を自動で見つけます。venvはその場所で作ってください。別の場所からコピーしたvenvは動きません。または、`train.py`を置いた後に**Settings → Setup**の*Eyebrow training tools*にある**Install**を押すと、uv、Python 3.12、CPU版PyTorch（Windowsで約140 MB、Linuxで200 MB以上）をダウンロードして`.venv`を作ります。
+- **まゆ学習用ツール。** **Settings → Setup**の*Eyebrow training tools*にある**Install**（またはFull retrainカードの**Install training tools**）を押すと、最新のuv、Python 3.12、CPU版PyTorch、[vr_eyebrow](https://github.com/challenger0303/vr_eyebrow)プロジェクト（MIT）を`<データフォルダー>\vr_eyebrow`にダウンロードします（Windowsで約180 MBのダウンロード／650 MBのインストール、Linuxで280 MB／1 GB）。**Update**で再実行すると最新版を取得します。`.venv`は作り直されますが、記録データは変わりません。Settings → Advancedで指定した`vr_eyebrow`フォルダーはそのまま使い、上書きしません。
 
 ## 3. VRCFaceTrackingモジュールの導入
 
@@ -176,9 +176,9 @@ Dashboardの**BROW**で切り替えます。
 - **ESTIMATE**：独立した眉モデルを使う。互換モデルが読み込まれていないと選択できない。通常のトラッキング中にPythonは起動しない。
 - **BROW L/R SYNC**：独立眉の左右連動を切り替える。
 
-まず同梱の`eyebrow.bin`で試してください。自分向けに合わせる場合は、Eyebrow項目でデータを記録し、**Fit in app (no Python)**を使えます。これは既存モデルを個人向けに合わせる機能です。
+まず同梱の`eyebrow.bin`で試してください。自分向けに合わせる場合は、Eyebrow項目でデータを記録し、**Quick fit (recommended, no download)**を使えます。毎回同梱モデルから合わせるので、繰り返してもずれません。
 
-**Train & bake**は外部の`vr_eyebrow`プロジェクトとPython環境を使う再学習です。通常利用や同梱モデルを使うだけなら不要です。
+**Full retrain (PyTorch, optional)**は`vr_eyebrow`プロジェクトとPythonを使う再学習です。**Settings → Setup → Eyebrow training tools → Install**で両方をインストールできます。通常利用や同梱モデルを使うだけなら不要です。
 
 独立眉をVRChatへ送る場合は、Eyebrow内の**VRChat eyebrow OSC → Send eyebrows directly to VRChat OSC**と送信先を確認します。同じ眉パラメーターを複数のアプリから同時に送らないでください。アバター側にも対応パラメーターが必要です。
 

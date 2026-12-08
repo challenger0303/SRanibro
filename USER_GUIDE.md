@@ -38,7 +38,7 @@ Download **`SRanibro-v0.1.11-beta-Windows.zip`** from the official release and e
 - `SRanibro.exe` — application
 - `eyebrow.bin` — generic eyebrow model
 - `SRanibro-VRCFT-module.zip` — VRCFT module
-- `models/` — XR5 native eyelid model
+- `models/` — XR5 native eyelid model (openness and EyeWide; no training needed)
 - `model-runtime/` — native model inference dependencies
 - `licenses/` — dependency notices
 - `README.txt` — quick instructions
@@ -62,7 +62,7 @@ All settings, calibrations, eyebrow and EyeWide training data, trained models, r
 - **Old portable installs.** If an EXE still has `sranibro*.toml` beside it, its settings and data folders are copied into the data folder the first time it starts (only if the folder beside the EXE is writable, since the old tomls are renamed there). Nothing already in the data folder is overwritten, and nothing is deleted. Afterwards the old tomls are renamed to `*.imported`. If something already in the data folder was kept, the log line says how many; the old file is still there as `*.imported`. If some data files fail to copy, the old tomls are still renamed and the import is not retried; the log line says how many failed and names the first error, and those files stay in the old folder for you to copy by hand. If one of the settings tomls itself cannot be copied or renamed, SRanibro shows the error and does not start, so that it cannot create default settings in its place; fix the cause and start it again.
 - **Absolute model paths** in imported settings keep pointing at the old folder. Once it is gone, the eyebrow and EyeWide models fall back to their copies in the data folder. A missing SRanipal model file falls back to the model in the SRanipal folder (the one set in Settings, else `SRanipal\` in the data folder), and a missing Python falls back to `.venv` inside the `vr_eyebrow` folder. Saved SRanipal and `vr_eyebrow` folder paths that no longer exist are cleared when SRanibro starts, so it looks for them again (SRanipal in the data folder and Steam, `vr_eyebrow` in the data folder). Neither folder is copied: before deleting the old folder, move `SRanipal\` and `vr_eyebrow\` into the data folder.
 - **SRanipal weights.** Put the licensed `SRanipal` folder into the data folder (`<data folder>\SRanipal\model\...`). With the SRanipal path blank in Settings, it is found automatically.
-- **Eyebrow training tools.** Put the `vr_eyebrow` project into the data folder (`<data folder>\vr_eyebrow\train.py`) and create its Python environment there: `python -m venv .venv`, then `.venv\Scripts\pip install torch ...` (`.venv/bin/pip` on Linux). With the Training tools fields blank, Train & bake finds both. Create the venv in place; a venv copied from elsewhere does not work. Or, once `train.py` is there, press **Install** next to *Eyebrow training tools* in **Settings → Setup**: it downloads uv, Python 3.12 and CPU PyTorch (about 140 MB on Windows, 200+ MB on Linux) and builds the `.venv` for you.
+- **Eyebrow training tools.** Press **Install** next to *Eyebrow training tools* in **Settings → Setup** (or **Install training tools** on the Full retrain card). It downloads the latest uv, Python 3.12, CPU PyTorch and the [vr_eyebrow](https://github.com/challenger0303/vr_eyebrow) project (MIT) into `<data folder>\vr_eyebrow` (about 180 MB download / 650 MB installed on Windows, 280 MB / 1 GB on Linux). **Update** reruns it to fetch the newest versions; your `.venv` is rebuilt, recordings are not touched. A `vr_eyebrow` folder chosen in Settings → Advanced is used as is and never overwritten.
 
 ## 3. Install the VRCFaceTracking module
 
@@ -176,9 +176,9 @@ Choose a mode under **BROW** on the dashboard:
 - **ESTIMATE:** use an independent eyebrow model. This is unavailable without a compatible loaded model. Python is not run during normal tracking.
 - **BROW L/R SYNC:** link or unlink the independent eyebrows.
 
-Try the included `eyebrow.bin` first. To adapt a model to yourself, record data in the Eyebrow section and use **Fit in app (no Python)**. This adapts an existing model.
+Try the included `eyebrow.bin` first. To adapt a model to yourself, record data in the Eyebrow section and use **Quick fit (recommended, no download)**. It always starts from the bundled model, so repeated fits do not drift.
 
-**Train & bake** uses an external `vr_eyebrow` project and Python environment for retraining. It is not required just to run the application or use the bundled model.
+**Full retrain (PyTorch, optional)** trains a new model with the `vr_eyebrow` project and Python; install both with **Settings → Setup → Eyebrow training tools → Install**. It is not required just to run the application or use the bundled model.
 
 For independent eyebrows in VRChat, check **VRChat eyebrow OSC → Send eyebrows directly to VRChat OSC** and its destination in the Eyebrow section. Avoid sending the same eyebrow parameters from multiple applications at once. The avatar also needs compatible parameters.
 

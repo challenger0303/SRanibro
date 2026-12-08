@@ -15920,7 +15920,7 @@ impl App {
             );
             egui::CollapsingHeader::new(h3(&title))
                 .id_salt("eyebrow_card")
-                .default_open(false)
+                .default_open(!self.brow.root().join("brow.bin").is_file())
                 .show(ui, |ui| {
                     ui.label(h3("VRChat eyebrow OSC"));
                     let full_osc = self.config.output.osc;
@@ -16066,7 +16066,7 @@ impl App {
                 ui.add_space(SP2);
                 ui.label(egui::RichText::new(format!("saved to: {}", root.display()))
                     .monospace().size(10.0 * S).color(TEXT2));
-                ui.label(prose("Next: Fit in app, or use Train & bake to train a new model."));
+                ui.label(prose("Next: Quick fit, or Full retrain to train a new model."));
             }
         });
 
@@ -16091,26 +16091,15 @@ impl App {
 
         let labels = self.brow.root().join("labels.csv");
         let has_labels = labels.is_file();
-        let backbone: Option<std::path::PathBuf> = self
-            .config
-            .brow_model_path()
-            .filter(|p| p.is_file())
-            .or_else(|| {
-                let p = self.edit.brow_model.trim();
-                if p.is_empty() {
-                    None
-                } else {
-                    let p = std::path::PathBuf::from(p);
-                    p.is_file().then_some(p)
-                }
-            });
+        // Always the base model, so repeated fits do not stack on earlier ones.
+        let backbone = self.config.brow_base_model_path();
 
         card().show(ui, |ui| {
             ui.set_width(cw - 2.0 * CARD_PAD);
-            ui.label(h3("Fit in app (no Python)"));
+            ui.label(h3("Quick fit (recommended, no download)"));
             ui.add_space(SP2);
             ui.label(prose(
-                "Adjusts the existing eyebrow model using your recordings. No Python required.",
+                "Adjusts the bundled eyebrow model to your recordings. No Python required.",
             ));
             ui.add_space(SP2);
 
@@ -16218,18 +16207,11 @@ impl App {
         if !has_labels {
             missing.push("record eyebrow expressions".into());
         }
-        let data = crate::config::base_dir().join("vr_eyebrow");
-        if py.is_empty() {
-            missing.push(format!(
-                "choose Python with PyTorch in Settings → Advanced → Training tools, or put it in {} (with a .venv)",
-                data.display()
-            ));
-        }
-        if veb.is_empty() {
-            missing.push(format!(
-                "choose the vr_eyebrow project folder in Settings → Advanced → Training tools, or put it in {} (with train.py)",
-                data.display()
-            ));
+        let needs_tools = py.is_empty()
+            || veb.is_empty()
+            || std::path::Path::new(&veb).join(crate::setup_install::TRAINING_INSTALL_MARKER).exists();
+        if needs_tools {
+            missing.push("training tools".into());
         }
         let running = status.is_running();
         let can_train = missing.is_empty()
@@ -16241,10 +16223,10 @@ impl App {
 
         card().show(ui, |ui| {
             ui.set_width(cw - 2.0 * CARD_PAD);
-            ui.label(h3("Train & bake"));
+            ui.label(h3("Full retrain (PyTorch, optional)"));
             ui.add_space(SP2);
             ui.label(prose(
-                "Trains a new eyebrow model and loads it when finished. Requires Python with PyTorch and the vr_eyebrow project folder.",
+                "Trains a new eyebrow model and loads it when finished. Requires the training tools (Python, PyTorch and the vr_eyebrow project).",
             ));
             ui.add_space(SP2);
 
@@ -16322,6 +16304,17 @@ impl App {
                         .size(10.0 * S)
                         .color(WARN),
                 );
+                if needs_tools {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("Install training tools").clicked() {
+                            // The size is shown right here, so this click is the confirmation.
+                            let fix = crate::config::AssetFix::InstallTrainingEnv;
+                            self.setup_confirm = Some(fix);
+                            self.run_setup_fix(ui.ctx(), fix);
+                        }
+                        ui.label(label(crate::setup_install::TRAINING_ENV_SIZE));
+                    });
+                }
             }
 
             let log: &[String] = match &status {
@@ -16531,7 +16524,7 @@ impl App {
             self.reload_msg = Some(if matches!(self.trainer.status(), TrainStatus::Done { .. }) {
                 ("Training tools installed.".into(), OK)
             } else {
-                ("Installing training tools failed; see the log under Train & bake.".into(), ERR)
+                ("Installing training tools failed; see the log under Full retrain on the Calibration page.".into(), ERR)
             });
         }
         let searching = self.sranipal_discovery_job.is_some();
@@ -16553,8 +16546,10 @@ impl App {
                     if !item.required {
                         ui.label(label("optional"));
                     }
-                    // A present VRCFT module keeps its button so an upgrade can replace it.
-                    if item.present && item.fix != AssetFix::InstallVrcftModule {
+                    // Present installs keep their button so an upgrade can replace them.
+                    if item.present
+                        && !matches!(item.fix, AssetFix::InstallVrcftModule | AssetFix::InstallTrainingEnv)
+                    {
                         return;
                     }
                     let mut button = |ui: &mut egui::Ui, text: &str, enabled: bool, fix: AssetFix| {
@@ -16573,7 +16568,8 @@ impl App {
                             button(ui, if item.present { "Reinstall" } else { "Install" }, true, item.fix)
                         }
                         AssetFix::InstallTrainingEnv => {
-                            button(ui, if training { "Installing..." } else { "Install" }, !training, item.fix)
+                            let idle = if item.present { "Update" } else { "Install" };
+                            button(ui, if training { "Installing..." } else { idle }, !training, item.fix)
                         }
                     }
                 });
@@ -16590,7 +16586,7 @@ impl App {
                         "Close VRCFaceTracking first: its module files will be replaced.".to_string()
                     }
                     _ => format!(
-                        "Downloads uv, Python 3.12 and CPU PyTorch ({}) into the data folder.",
+                        "Downloads the latest uv, Python 3.12, CPU PyTorch and vr_eyebrow ({}) into the data folder.",
                         crate::setup_install::TRAINING_ENV_SIZE
                     ),
                 };
@@ -16670,8 +16666,8 @@ impl App {
                     self.setup_confirm = Some(fix);
                     return;
                 }
-                let Some(veb) = self.config.vr_eyebrow_dir_path() else { return };
                 let data = crate::config::base_dir();
+                let veb = self.config.vr_eyebrow_dir_path().unwrap_or_else(|| data.join("vr_eyebrow"));
                 match self.trainer.start_job(crate::brow_train::Stage::Setup, move |log| {
                     crate::setup_install::install_training_env(log, &data, &veb)
                 }) {
@@ -17351,7 +17347,7 @@ impl App {
             ui.set_width(cw - 2.0 * CARD_PAD);
             ui.label(h3("Training tools"));
             ui.add_space(SP2);
-            ui.label(prose("For Train & bake only."));
+            ui.label(prose("For Full retrain only."));
             ui.add_space(SP2);
             settings_path_row(ui, "Python with PyTorch", &mut self.edit.python_exe, false);
             settings_path_row(ui, "vr_eyebrow folder", &mut self.edit.vr_eyebrow_dir, true);
