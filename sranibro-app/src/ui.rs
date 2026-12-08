@@ -3060,7 +3060,7 @@ impl eframe::App for App {
             self.update_unified_calibration();
             self.update_reseat_assist();
             self.sync_gaze_residual_vr_overlay();
-            self.sync_steamvr_dashboard();
+            self.sync_steamvr_dashboard(ctx);
             self.update_wide_capture();
             self.update_brow_capture();
             self.apply_wide_fit_result_if_ready();
@@ -3117,7 +3117,7 @@ impl eframe::App for App {
         self.update_unified_calibration();
         self.update_reseat_assist();
         self.sync_gaze_residual_vr_overlay();
-        self.sync_steamvr_dashboard();
+        self.sync_steamvr_dashboard(ctx);
         self.update_wide_capture();
         self.update_brow_capture();
         self.apply_wide_fit_result_if_ready();
@@ -3678,7 +3678,7 @@ impl App {
         self.vr_research_overlay.present(enabled, frame);
     }
 
-    fn sync_steamvr_dashboard(&mut self) {
+    fn sync_steamvr_dashboard(&mut self, ctx: &egui::Context) {
         // Disabled: send one fixed state so live values don't wake the worker every frame.
         let state = if self.config.ui.steamvr_dashboard {
             let results = *self.tele.results.lock().unwrap();
@@ -3694,16 +3694,19 @@ impl App {
                         .then(|| (r.openness.clamp(0.0, 1.0) * 100.0) as u8)
                 }),
                 busy: self.guided_capture_running(),
+                close_with_steamvr: self.config.ui.close_with_steamvr,
             }
         } else {
-            VrDashboardState::default()
+            VrDashboardState {
+                close_with_steamvr: self.config.ui.close_with_steamvr,
+                ..Default::default()
+            }
         };
         self.vr_research_overlay.dashboard(state);
         for action in self.vr_research_overlay.take_dashboard_actions() {
-            if self.guided_capture_running() {
-                continue;
-            }
             match action {
+                VrDashboardAction::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                _ if self.guided_capture_running() => {}
                 VrDashboardAction::Recenter => self.recenter_from_ui(),
                 VrDashboardAction::WideNeutral => self.set_wide_neutral_from_ui(),
             }
@@ -16933,6 +16936,12 @@ impl App {
                             &mut self.config.ui.steamvr_autostart,
                             "Start SRanibro with SteamVR",
                         ),
+                    )
+                    .changed();
+                changed |= ui
+                    .checkbox(
+                        &mut self.config.ui.close_with_steamvr,
+                        "Close SRanibro when SteamVR exits",
                     )
                     .changed();
                 ui.label(prose("The dashboard icon shows status, Recenter, Set Wide neutral and a button that brings this window back."));

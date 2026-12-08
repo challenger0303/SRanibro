@@ -180,7 +180,7 @@ VRCFTへは通常`127.0.0.1:5555`で接続します。**VRCFT openness low-pass*
 
 最小化してもカメラ・ML・VRCFT出力は続きます。使い終わったらアプリを終了してください。Eye image outputは映像配信用の別機能で、DashboardのPREVIEWに映像を表示するためにONにする必要はありません。
 
-**SteamVRダッシュボード（Windows）**　SteamVRの起動中は、SteamVRダッシュボードのバーにSRanibroのアイコンが追加されます。クリックすると、デバイス・トラッキング・開き具合の状態を確認でき、HMDを外さずに**Recenter**や**Set Wide neutral**を実行できます。**Open SRanibro**でデスクトップのウィンドウを前面に戻せます。この機能のためにSRanibroがSteamVRを起動することはなく、アイコンはSteamVRの起動から数秒で表示されます。Settings > Output > SteamVRで非表示にしたり、**Start SRanibro with SteamVR**（初期値OFF）をONにしたりできます。
+**SteamVRダッシュボード（Windows）**　SteamVRの起動中は、SteamVRダッシュボードのバーにSRanibroのアイコンが追加されます。クリックすると、デバイス・トラッキング・開き具合の状態を確認でき、HMDを外さずに**Recenter**や**Set Wide neutral**を実行できます。**Open SRanibro**でデスクトップのウィンドウを前面に戻せます。この機能のためにSRanibroがSteamVRを起動することはなく、アイコンはSteamVRの起動から数秒で表示されます。Settings > Output > SteamVRで非表示にしたり、**Start SRanibro with SteamVR**（初期値OFF）をONにしたりできます。**Close SRanibro when SteamVR exits**（初期値OFF）をONにすると、SteamVRを終了したときにSRanibroも終了します。ダッシュボードのアイコンを非表示にしていても動作します。
 
 ## 10. 困ったとき
 

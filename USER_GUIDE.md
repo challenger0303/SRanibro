@@ -180,7 +180,7 @@ VRCFT normally connects to `127.0.0.1:5555`. Increasing **VRCFT openness low-pas
 
 Minimizing keeps camera, model and VRCFT output running. Close the app when finished. Eye image output is a separate streaming feature; you do not need to enable it to see the dashboard PREVIEW.
 
-**SteamVR dashboard (Windows).** While SteamVR is running, SRanibro adds an icon to the SteamVR dashboard bar. Click it to see device, tracking and openness status, run **Recenter** or **Set Wide neutral** without taking the headset off, or press **Open SRanibro** to bring the desktop window back. SRanibro never starts SteamVR for this; the icon appears a few seconds after SteamVR starts. Turn it off, or turn on **Start SRanibro with SteamVR** (off by default), under Settings > Output > SteamVR.
+**SteamVR dashboard (Windows).** While SteamVR is running, SRanibro adds an icon to the SteamVR dashboard bar. Click it to see device, tracking and openness status, run **Recenter** or **Set Wide neutral** without taking the headset off, or press **Open SRanibro** to bring the desktop window back. SRanibro never starts SteamVR for this; the icon appears a few seconds after SteamVR starts. Turn it off, or turn on **Start SRanibro with SteamVR** (off by default), under Settings > Output > SteamVR. **Close SRanibro when SteamVR exits** (off by default) quits SRanibro when you quit SteamVR, even with the dashboard icon turned off.
 
 ## 10. Troubleshooting
 

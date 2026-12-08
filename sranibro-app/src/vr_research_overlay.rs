@@ -84,12 +84,16 @@ pub struct VrDashboardState {
     pub openness: [Option<u8>; 2],
     /// A guided capture is running: calibration buttons are disabled.
     pub busy: bool,
+    /// Independent of `enabled`: keeps a connection open just to see SteamVR quit.
+    pub close_with_steamvr: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VrDashboardAction {
     Recenter,
     WideNeutral,
+    /// SteamVR quit and `close_with_steamvr` is on.
+    Quit,
 }
 
 enum Command {
@@ -304,7 +308,6 @@ mod windows_impl {
     const DASHBOARD_WIDTH_METERS: f32 = 1.6;
     const VR_EVENT_MOUSE_BUTTON_UP: u32 = 302;
     const VR_EVENT_QUIT: u32 = 700;
-    const APP_KEY: &CStr = c"challenger0303.sranibro";
     const ICON_RGBA: &[u8] = include_bytes!("../assets/sranibro_rgba.bin");
     const BUTTONS: [&str; 3] = ["RECENTER", "WIDE NEUTRAL", "OPEN SRANIBRO"];
     const BUTTON_TOP: usize = 400;
@@ -701,10 +704,11 @@ mod windows_impl {
             let auto_launch = table_fn::<AppManifest>(apps, 17)?;
             let c_path = CString::new(path.to_string_lossy().as_bytes())
                 .map_err(|_| "manifest path contains NUL".to_string())?;
-            let key = APP_KEY.as_ptr() as *mut c_char;
+            let key = CString::new(app_key()).unwrap();
+            let key = key.as_ptr() as *mut c_char;
             if on {
                 let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-                std::fs::write(&path, manifest_json(&exe))
+                std::fs::write(&path, manifest_json(&exe, &app_key()))
                     .map_err(|e| format!("write {}: {e}", path.display()))?;
                 check_app(
                     "register manifest",
@@ -905,9 +909,10 @@ mod windows_impl {
         // Dashboard off but an autostart manifest is still registered: connect once to remove it.
         let mut cleanup_pending = false;
         loop {
+            let want = dashboard.enabled || dashboard.close_with_steamvr;
             let wait = if world_requested.is_some() {
                 Some(Duration::from_millis(8))
-            } else if dashboard.enabled || cleanup_pending {
+            } else if want || cleanup_pending {
                 Some(Duration::from_millis(50))
             } else {
                 None
@@ -979,7 +984,8 @@ mod windows_impl {
                     Command::Shutdown => break,
                 }
             }
-            if (dashboard.enabled || cleanup_pending)
+            let want = dashboard.enabled || dashboard.close_with_steamvr;
+            if (want || cleanup_pending)
                 && server_checked_at.elapsed() >= Duration::from_secs(2)
             {
                 server_checked_at = Instant::now();
@@ -997,7 +1003,7 @@ mod windows_impl {
                     api = None;
                 }
             }
-            if dashboard.enabled {
+            if want {
                 if let Some(a) = api.as_mut() {
                     if unsafe { a.poll_quit() } {
                         api = None;
@@ -1007,8 +1013,15 @@ mod windows_impl {
                         *state.lock().unwrap() = VrOverlayState::Hidden;
                         // vrserver lingers while shutting down; don't reconnect into it.
                         server_checked_at = Instant::now() + Duration::from_secs(8);
+                        if dashboard.close_with_steamvr {
+                            let _ = actions.send(VrDashboardAction::Quit);
+                        }
                         continue;
                     }
+                }
+            }
+            if dashboard.enabled {
+                if let Some(a) = api.as_mut() {
                     unsafe { a.tick_dashboard(&dashboard, &actions) };
                 }
             } else if let Some(a) = api.as_mut() {
@@ -1017,7 +1030,7 @@ mod windows_impl {
                     cleanup_pending = false;
                     unsafe { a.apply_autostart(false) };
                     a.dashboard = None;
-                    if !a.shown && world_requested.is_none() {
+                    if !a.shown && world_requested.is_none() && !dashboard.close_with_steamvr {
                         api = None;
                     }
                 }
@@ -1102,8 +1115,13 @@ mod windows_impl {
         }
     }
 
+    // Per build (psvr2, xr5, ...): builds sharing one data folder must not overwrite each other's registration.
     fn manifest_path() -> PathBuf {
-        crate::config::config_path().with_file_name("sranibro.vrmanifest")
+        crate::config::config_path().with_extension("vrmanifest")
+    }
+
+    fn app_key() -> String {
+        format!("{}.app", crate::config::config_file_name().trim_end_matches(".toml"))
     }
 
     fn check_app(operation: &str, error: i32) -> Result<(), String> {
@@ -1116,12 +1134,11 @@ mod windows_impl {
         }
     }
 
-    fn manifest_json(exe: &Path) -> String {
+    fn manifest_json(exe: &Path, key: &str) -> String {
         let exe = exe
             .to_string_lossy()
             .replace('\\', "\\\\")
             .replace('"', "\\\"");
-        let key = APP_KEY.to_str().unwrap();
         format!(
             r#"{{
   "source": "builtin",
@@ -1812,11 +1829,18 @@ mod windows_impl {
 
         #[test]
         fn manifest_points_at_the_exe_as_a_dashboard_overlay() {
-            let json = manifest_json(Path::new(r"C:\Apps\SRanibro\sranibro.exe"));
+            let json = manifest_json(Path::new(r"C:\Apps\SRanibro\sranibro.exe"), "sranibro-xr5.app");
             assert!(json.contains(r#""binary_path_windows": "C:\\Apps\\SRanibro\\sranibro.exe""#));
             assert!(json.contains(r#""is_dashboard_overlay": true"#));
             assert!(json.contains(r#""arguments": "--steamvr-autostart""#));
-            assert!(json.contains(r#""app_key": "challenger0303.sranibro""#));
+            assert!(json.contains(r#""app_key": "sranibro-xr5.app""#));
+        }
+
+        #[test]
+        fn manifest_uses_the_per_build_app_key() {
+            let stem = crate::config::config_file_name().trim_end_matches(".toml");
+            assert_eq!(app_key(), format!("{stem}.app"));
+            assert!(manifest_json(Path::new("x.exe"), &app_key()).contains(&format!(r#""app_key": "{stem}.app""#)));
         }
 
         #[test]
