@@ -64,7 +64,7 @@ pub fn discover() -> Option<Found> {
 }
 
 #[cfg(windows)]
-fn system_executable(name: &str) -> PathBuf {
+pub(crate) fn system_executable(name: &str) -> PathBuf {
     ["SystemRoot", "WINDIR"]
         .into_iter()
         .filter_map(std::env::var_os)

@@ -80,12 +80,10 @@ fn verify_sha256(path: &Path, expected: &str) -> Result<(), String> {
 
 // System32 copies on Windows, so a curl.exe/tar.exe beside SRanibro or on PATH is never picked.
 fn system_tool(name: &str) -> PathBuf {
-    if cfg!(windows) {
-        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-        PathBuf::from(root).join("System32").join(format!("{name}.exe"))
-    } else {
-        PathBuf::from(name)
-    }
+    #[cfg(windows)]
+    return crate::sranipal_discovery::system_executable(&format!("{name}.exe"));
+    #[cfg(not(windows))]
+    PathBuf::from(name)
 }
 
 /// Downloads a checksummed uv, then has it create `<vr_eyebrow>/.venv` with Python 3.12 and
@@ -121,11 +119,8 @@ pub fn install_training_env(log: &JobLog, data: &Path, vr_eyebrow: &Path) -> Res
 
     let venv = vr_eyebrow.join(".venv");
     log.run(&cmd(uv.clone(), &["venv", "--clear", "--managed-python", "--python", "3.12", &s(&venv)]))?;
-    let python = if cfg!(windows) {
-        venv.join("Scripts").join("python.exe")
-    } else {
-        venv.join("bin").join("python")
-    };
+    let python = crate::config::venv_python_in(vr_eyebrow)
+        .ok_or_else(|| format!("uv venv did not create {}", venv.display()))?;
     let requirements = vr_eyebrow.join("requirements.txt");
     let (python_arg, requirements_arg) = (s(&python), s(&requirements));
     let mut args = vec!["pip", "install", "--python", &python_arg];
@@ -137,9 +132,7 @@ pub fn install_training_env(log: &JobLog, data: &Path, vr_eyebrow: &Path) -> Res
     // --index (not --index-url): CPU torch comes from the PyTorch index, anything else from PyPI.
     args.extend(["--index", "https://download.pytorch.org/whl/cpu"]);
     log.run(&cmd(uv, &args))?;
-
-    crate::config::venv_python_in(vr_eyebrow)
-        .ok_or_else(|| format!("install finished but {} is missing", python.display()))
+    Ok(python)
 }
 
 #[cfg(test)]
