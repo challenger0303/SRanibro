@@ -973,6 +973,7 @@ impl Config {
             Ok(text) => match toml::from_str::<Config>(&text) {
                 Ok(mut cfg) => {
                     cfg.migrate_legacy_mapping();
+                    cfg.forget_missing_asset_paths();
                     (cfg, None)
                 }
                 Err(error) => match quarantine_invalid_config(path) {
@@ -1019,6 +1020,26 @@ impl Config {
         };
         cfg.enforce_build_variant();
         (cfg, warning)
+    }
+
+    /// Saved absolute paths that no longer exist (an old install, a deleted folder) read as unset,
+    /// so Settings shows them blank and the automatic search and fallbacks take over.
+    /// shortcut: a path on an unplugged drive is forgotten too, keep those if users ask.
+    fn forget_missing_asset_paths(&mut self) {
+        let a = &mut self.assets;
+        for path in [
+            &mut a.ml_model,
+            &mut a.sranipal_dir,
+            &mut a.varjo_lib,
+            &mut a.brow_model,
+            &mut a.wide_model,
+            &mut a.python_exe,
+            &mut a.vr_eyebrow_dir,
+        ] {
+            if path.as_deref().map(|p| Path::new(p.trim())).is_some_and(|p| p.is_absolute() && !p.exists()) {
+                *path = None;
+            }
+        }
     }
 
     fn enforce_build_variant(&mut self) {
@@ -2537,6 +2558,23 @@ mod tests {
         let item = config.check_assets().into_iter().find(|a| a.label == "Eyebrow training tools").unwrap();
         assert!(!item.required && !item.present);
         assert_eq!(item.fix, AssetFix::InstallTrainingEnv);
+    }
+
+    #[test]
+    fn load_forgets_saved_paths_that_are_gone() {
+        let dir = fresh_dir("load_dead_paths");
+        let gone = dir.join("gone");
+        let path = dir.join("sranibro.toml");
+        let toml = format!(
+            "[assets]\nsranipal_dir = '{}'\nvr_eyebrow_dir = '{}'\nbrow_model = 'eyebrow.bin'\n",
+            gone.display(),
+            dir.display()
+        );
+        std::fs::write(&path, toml).unwrap();
+        let (config, _) = Config::load(&path);
+        assert_eq!(config.assets.sranipal_dir, None);
+        assert_eq!(config.assets.vr_eyebrow_dir, Some(dir.to_string_lossy().into_owned()));
+        assert_eq!(config.assets.brow_model.as_deref(), Some("eyebrow.bin"));
     }
 
     #[test]

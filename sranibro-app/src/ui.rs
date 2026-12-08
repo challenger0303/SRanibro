@@ -16428,9 +16428,9 @@ impl App {
                 if !self.sranipal_quiet {
                     self.reload_msg = Some((
                         if cfg!(target_os = "linux") {
-                            "EyePrediction model was not found. Choose its params file manually."
+                            "EyePrediction model was not found. Use Install via Steam in Setup, or choose its params file."
                         } else {
-                            "SRanipal was not found. Choose sr_runtime.exe manually."
+                            "SRanipal was not found. Use Install via Steam in Setup, or choose sr_runtime.exe."
                         }
                         .into(),
                         WARN,
