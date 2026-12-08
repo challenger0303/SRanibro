@@ -40,6 +40,20 @@ fn main() {
         if sranibro_rs::ml::gpu_worker_entrypoint() { return; }
         sranibro_rs::ml::enable_gpu_worker_host();
     }
+    // SteamVR auto-launches us even when the user already started SRanibro; the mutex
+    // handle is never closed so it lives as long as this process.
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+        use windows_sys::Win32::System::Threading::CreateMutexW;
+        let name: Vec<u16> = "Local\\SRanibro.Instance\0".encode_utf16().collect();
+        CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+        if GetLastError() == ERROR_ALREADY_EXISTS
+            && std::env::args().any(|a| a == "--steamvr-autostart")
+        {
+            std::process::exit(0);
+        }
+    }
     #[cfg(windows)]
     unsafe {
         use windows_sys::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};

@@ -625,6 +625,7 @@ mod windows_impl {
                     self.dashboard_failed = true;
                 }
             }
+            self.apply_autostart(state.autostart);
             let Some(dashboard) = self.dashboard.as_mut() else {
                 return;
             };
@@ -676,7 +677,6 @@ mod windows_impl {
                     return;
                 }
             }
-            self.apply_autostart(state.autostart);
         }
 
         unsafe fn apply_autostart(&mut self, on: bool) {
@@ -1005,7 +1005,8 @@ mod windows_impl {
                     unsafe { a.tick_dashboard(&dashboard, &actions) };
                 }
             } else if let Some(a) = api.as_mut() {
-                if a.dashboard.is_some() {
+                // autostart is Some once the dashboard path has used this connection.
+                if a.autostart.is_some() {
                     unsafe { a.apply_autostart(false) };
                     a.dashboard = None;
                     if !a.shown && world_requested.is_none() {
@@ -1116,6 +1117,7 @@ mod windows_impl {
     "app_key": "{key}",
     "launch_type": "binary",
     "binary_path_windows": "{exe}",
+    "arguments": "--steamvr-autostart",
     "is_dashboard_overlay": true,
     "strings": {{ "en_us": {{ "name": "SRanibro", "description": "Eye tracking for VRChat" }} }}
   }}]
@@ -1801,6 +1803,7 @@ mod windows_impl {
             let json = manifest_json(Path::new(r"C:\Apps\SRanibro\sranibro.exe"));
             assert!(json.contains(r#""binary_path_windows": "C:\\Apps\\SRanibro\\sranibro.exe""#));
             assert!(json.contains(r#""is_dashboard_overlay": true"#));
+            assert!(json.contains(r#""arguments": "--steamvr-autostart""#));
             assert!(json.contains(r#""app_key": "challenger0303.sranibro""#));
         }
 
