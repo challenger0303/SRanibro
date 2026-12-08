@@ -16613,7 +16613,14 @@ impl App {
                 let opener = if cfg!(windows) { "explorer" } else { "xdg-open" };
                 match std::process::Command::new(opener).arg(url).spawn() {
                     Ok(mut child) => {
-                        std::thread::spawn(move || child.wait());
+                        // xdg-open exits non-zero when nothing handles steam://; explorer always exits 1.
+                        let ctx = ctx.clone();
+                        std::thread::spawn(move || {
+                            if child.wait().is_ok_and(|s| !s.success()) && !cfg!(windows) {
+                                ctx.open_url(store);
+                                ctx.request_repaint();
+                            }
+                        });
                     }
                     Err(e) => {
                         self.reload_msg = Some((format!("Could not open Steam ({e}); opened the store page instead."), ERR));

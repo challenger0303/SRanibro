@@ -1024,6 +1024,7 @@ impl Config {
 
     /// Saved absolute paths that no longer exist (an old install, a deleted folder) read as unset,
     /// so Settings shows them blank and the automatic search and fallbacks take over.
+    /// `wide_model` stays: its fallback looks up the same file name in the data folder.
     /// shortcut: a path on an unplugged drive is forgotten too, keep those if users ask.
     fn forget_missing_asset_paths(&mut self) {
         let a = &mut self.assets;
@@ -1032,7 +1033,6 @@ impl Config {
             &mut a.sranipal_dir,
             &mut a.varjo_lib,
             &mut a.brow_model,
-            &mut a.wide_model,
             &mut a.python_exe,
             &mut a.vr_eyebrow_dir,
         ] {
@@ -2566,13 +2566,14 @@ mod tests {
         let gone = dir.join("gone");
         let path = dir.join("sranibro.toml");
         let toml = format!(
-            "[assets]\nsranipal_dir = '{}'\nvr_eyebrow_dir = '{}'\nbrow_model = 'eyebrow.bin'\n",
+            "[assets]\nsranipal_dir = '{0}'\nwide_model = '{0}'\nvr_eyebrow_dir = '{1}'\nbrow_model = 'eyebrow.bin'\n",
             gone.display(),
             dir.display()
         );
         std::fs::write(&path, toml).unwrap();
         let (config, _) = Config::load(&path);
         assert_eq!(config.assets.sranipal_dir, None);
+        assert_eq!(config.assets.wide_model, Some(gone.to_string_lossy().into_owned()));
         assert_eq!(config.assets.vr_eyebrow_dir, Some(dir.to_string_lossy().into_owned()));
         assert_eq!(config.assets.brow_model.as_deref(), Some("eyebrow.bin"));
     }
