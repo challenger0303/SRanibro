@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 pub const VRCFT_MODULE_GUID: &str = "4d4b786f-e496-4df9-9421-dae811edff06";
 pub const VRCFT_MODULE_ZIP: &str = "SRanibro-VRCFT-module.zip";
-/// In `.venv` while Install runs: a venv that has python but not yet torch must read as missing.
+/// In `vr_eyebrow` while Install runs: a venv that has python but not yet torch must read as missing.
 pub const TRAINING_INSTALL_MARKER: &str = ".sranibro-installing";
 pub const TRAINING_ENV_SIZE: &str = if cfg!(windows) { "about 140 MB" } else { "200+ MB" };
 
@@ -119,9 +119,10 @@ pub fn install_training_env(log: &JobLog, data: &Path, vr_eyebrow: &Path) -> Res
     };
 
     let venv = vr_eyebrow.join(".venv");
-    log.run(&cmd(uv.clone(), &["venv", "--clear", "--managed-python", "--python", "3.12", &s(&venv)]))?;
-    let marker = venv.join(TRAINING_INSTALL_MARKER);
+    // Outside .venv and before `uv venv`, so a venv step that fails or is killed still leaves it.
+    let marker = vr_eyebrow.join(TRAINING_INSTALL_MARKER);
     std::fs::write(&marker, b"").map_err(|e| format!("{}: {e}", marker.display()))?;
+    log.run(&cmd(uv.clone(), &["venv", "--clear", "--managed-python", "--python", "3.12", &s(&venv)]))?;
     let python = crate::config::venv_python_in(vr_eyebrow)
         .ok_or_else(|| format!("uv venv did not create {}", venv.display()))?;
     let requirements = vr_eyebrow.join("requirements.txt");

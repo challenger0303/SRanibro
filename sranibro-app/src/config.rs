@@ -1518,7 +1518,7 @@ impl Config {
         // Only offered with vr_eyebrow present: it is what the environment is for.
         if let Some(veb) = self.vr_eyebrow_dir_path().filter(|d| d.join("train.py").is_file()) {
             let python = self.python_exe_path();
-            let installing = veb.join(".venv").join(crate::setup_install::TRAINING_INSTALL_MARKER);
+            let installing = veb.join(crate::setup_install::TRAINING_INSTALL_MARKER);
             out.push(AssetStatus {
                 label: "Eyebrow training tools",
                 present: exists(&python) && !installing.exists(),
@@ -2526,7 +2526,7 @@ mod tests {
         put(&py, b"");
         let present = |c: &Config| c.check_assets().iter().any(|a| a.label == "Eyebrow training tools" && a.present);
         assert!(present(&config));
-        put(&veb.join(".venv").join(crate::setup_install::TRAINING_INSTALL_MARKER), b"");
+        put(&veb.join(crate::setup_install::TRAINING_INSTALL_MARKER), b"");
         assert!(!present(&config));
     }
 
