@@ -16406,10 +16406,11 @@ impl App {
                     OK,
                 ));
                 self.sranipal_discovery_job = None;
-                // apply_and_reload silently discards these captures; leave the found path to the user.
+                // apply_and_reload discards or (eyebrow) starves these captures; leave the found path to the user.
                 let capturing = self.wide.is_running()
                     || self.gaze_center_capture.is_some()
-                    || self.geometry_evidence_locked();
+                    || self.geometry_evidence_locked()
+                    || self.brow.is_running();
                 if self.sranipal_apply_found && !capturing {
                     self.apply_and_reload();
                 }
