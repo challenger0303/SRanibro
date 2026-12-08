@@ -16404,8 +16404,11 @@ impl App {
             .map(mpsc::Receiver::try_recv);
         match discovery_poll {
             Some(Ok(Some(found))) => {
-                // A quiet search is stale once SRanipal was set up meanwhile; don't override the user's choice.
-                if self.sranipal_quiet && self.config.ml_params_path().is_some_and(|p| p.is_file()) {
+                // A quiet search is stale once SRanipal was set up or a path is pending in the edit; don't override the user's choice.
+                if self.sranipal_quiet
+                    && (self.config.ml_params_path().is_some_and(|p| p.is_file())
+                        || self.edit.sranipal_dir.trim() != self.config.assets.sranipal_dir.as_deref().unwrap_or(""))
+                {
                     self.sranipal_discovery_job = None;
                     return;
                 }
