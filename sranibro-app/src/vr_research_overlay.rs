@@ -690,7 +690,7 @@ mod windows_impl {
         }
 
         unsafe fn set_autostart(&self, on: bool) -> Result<(), String> {
-            let path = crate::config::config_path().with_file_name("sranibro.vrmanifest");
+            let path = manifest_path();
             if !on && !path.exists() {
                 return Ok(());
             }
@@ -902,10 +902,12 @@ mod windows_impl {
         let mut retry_at = Instant::now() - Duration::from_secs(2);
         let mut dashboard = VrDashboardState::default();
         let mut server_checked_at = Instant::now() - Duration::from_secs(2);
+        // Dashboard off but an autostart manifest is still registered: connect once to remove it.
+        let mut cleanup_pending = false;
         loop {
             let wait = if world_requested.is_some() {
                 Some(Duration::from_millis(8))
-            } else if dashboard.enabled {
+            } else if dashboard.enabled || cleanup_pending {
                 Some(Duration::from_millis(50))
             } else {
                 None
@@ -970,27 +972,32 @@ mod windows_impl {
                             retry_at = Instant::now() - Duration::from_secs(2);
                         }
                     }
-                    Command::Dashboard(next) => dashboard = next,
+                    Command::Dashboard(next) => {
+                        cleanup_pending = !next.enabled && manifest_path().exists();
+                        dashboard = next;
+                    }
                     Command::Shutdown => break,
                 }
             }
-            if dashboard.enabled {
-                if server_checked_at.elapsed() >= Duration::from_secs(2) {
-                    server_checked_at = Instant::now();
-                    // Connecting as an overlay app would start SteamVR, so wait for vrserver.
-                    let running = vrserver_running();
-                    if running && api.is_none() {
-                        match unsafe { Api::connect() } {
-                            Ok(connected) => api = Some(connected),
-                            Err(error) => eprintln!("[steamvr] dashboard: {error}"),
-                        }
-                    } else if !running
-                        && world_requested.is_none()
-                        && api.as_ref().is_some_and(|a| !a.shown)
-                    {
-                        api = None;
+            if (dashboard.enabled || cleanup_pending)
+                && server_checked_at.elapsed() >= Duration::from_secs(2)
+            {
+                server_checked_at = Instant::now();
+                // Connecting as an overlay app would start SteamVR, so wait for vrserver.
+                let running = vrserver_running();
+                if running && api.is_none() {
+                    match unsafe { Api::connect() } {
+                        Ok(connected) => api = Some(connected),
+                        Err(error) => eprintln!("[steamvr] dashboard: {error}"),
                     }
+                } else if !running
+                    && world_requested.is_none()
+                    && api.as_ref().is_some_and(|a| !a.shown)
+                {
+                    api = None;
                 }
+            }
+            if dashboard.enabled {
                 if let Some(a) = api.as_mut() {
                     if unsafe { a.poll_quit() } {
                         api = None;
@@ -1006,7 +1013,8 @@ mod windows_impl {
                 }
             } else if let Some(a) = api.as_mut() {
                 // autostart is Some once the dashboard path has used this connection.
-                if a.autostart.is_some() {
+                if a.autostart.is_some() || cleanup_pending {
+                    cleanup_pending = false;
                     unsafe { a.apply_autostart(false) };
                     a.dashboard = None;
                     if !a.shown && world_requested.is_none() {
@@ -1092,6 +1100,10 @@ mod windows_impl {
         } else {
             Ok(std::mem::transmute_copy(&pointer))
         }
+    }
+
+    fn manifest_path() -> PathBuf {
+        crate::config::config_path().with_file_name("sranibro.vrmanifest")
     }
 
     fn check_app(operation: &str, error: i32) -> Result<(), String> {
