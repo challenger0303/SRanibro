@@ -1194,6 +1194,8 @@ mod app {
             if let Some(worker) = self.worker.take() {
                 let _ = worker.join();
             }
+            // The recorder has no settings UI; Config::default() returns the tracker to Pimax.
+            sranibro_rs::platform::return_to_pimax();
         }
     }
 
@@ -1631,7 +1633,7 @@ mod app {
             ));
         }
         if adapter.needs_eyechip_handoff() {
-            sranibro_rs::platform::ensure_capture_ready();
+            sranibro_rs::platform::ensure_capture_ready().map_err(|e| e.to_string())?;
         }
 
         let source_frames = shared.clone();
