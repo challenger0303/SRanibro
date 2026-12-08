@@ -71,9 +71,31 @@ pub enum VrOverlayState {
     Error(String),
 }
 
+/// What the SteamVR dashboard panel shows. `enabled` off removes the dashboard icon.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VrDashboardState {
+    pub enabled: bool,
+    pub autostart: bool,
+    pub device: String,
+    pub tracking: bool,
+    pub input_hz: u16,
+    pub output_hz: u16,
+    /// Openness in percent per eye, `None` when not valid.
+    pub openness: [Option<u8>; 2],
+    /// A guided capture is running: calibration buttons are disabled.
+    pub busy: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VrDashboardAction {
+    Recenter,
+    WideNeutral,
+}
+
 enum Command {
     Show(VrTargetFrame),
     World(u64),
+    Dashboard(VrDashboardState),
     Hide,
     Shutdown,
 }
@@ -87,6 +109,8 @@ pub struct VrResearchOverlay {
     visible_during_session: Arc<std::sync::atomic::AtomicBool>,
     world_feedback: Feedback,
     world_session: Option<u64>,
+    last_dashboard: Option<VrDashboardState>,
+    dashboard_actions: mpsc::Receiver<VrDashboardAction>,
 }
 
 impl Default for VrResearchOverlay {
@@ -112,6 +136,7 @@ impl VrResearchOverlay {
         let thread_visible = visible_during_session.clone();
         let world_feedback = Arc::new(Mutex::new(PoseHistory::default()));
         let thread_feedback = world_feedback.clone();
+        let (actions_tx, dashboard_actions) = mpsc::channel();
         let worker = std::thread::Builder::new()
             .name("steamvr-research-overlay".into())
             .spawn(move || {
@@ -121,6 +146,7 @@ impl VrResearchOverlay {
                     thread_visible,
                     recorder_layout,
                     thread_feedback,
+                    actions_tx,
                 )
             })
             .ok();
@@ -137,7 +163,21 @@ impl VrResearchOverlay {
             visible_during_session,
             world_feedback,
             world_session: None,
+            last_dashboard: None,
+            dashboard_actions,
         }
+    }
+
+    pub fn dashboard(&mut self, state: VrDashboardState) {
+        if self.last_dashboard.as_ref() == Some(&state) {
+            return;
+        }
+        self.last_dashboard = Some(state.clone());
+        let _ = self.tx.send(Command::Dashboard(state));
+    }
+
+    pub fn take_dashboard_actions(&self) -> Vec<VrDashboardAction> {
+        self.dashboard_actions.try_iter().collect()
     }
 
     pub fn present(&mut self, enabled: bool, frame: Option<VrTargetFrame>) {
@@ -224,9 +264,11 @@ fn worker_main(
     _visible: Arc<std::sync::atomic::AtomicBool>,
     _recorder_layout: bool,
     _feedback: Feedback,
+    _actions: mpsc::Sender<VrDashboardAction>,
 ) {
     while let Ok(command) = rx.recv() {
         match command {
+            Command::Dashboard(_) => {}
             Command::Show(_) => {
                 *state.lock().unwrap() =
                     VrOverlayState::Error("SteamVR overlay is Windows-only".into());
@@ -245,7 +287,7 @@ mod windows_impl {
     use super::*;
     use font8x8::{UnicodeFonts, BASIC_FONTS};
     use std::collections::HashSet;
-    use std::ffi::{c_char, c_void, CString, OsStr};
+    use std::ffi::{c_char, c_void, CStr, CString, OsStr};
     use std::os::windows::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
     use windows_sys::Win32::Foundation::{FreeLibrary, HMODULE};
@@ -259,6 +301,15 @@ mod windows_impl {
     const VR_APPLICATION_OVERLAY: i32 = 2;
     const VR_OVERLAY_OK: i32 = 0;
     const HMD_DEVICE_INDEX: u32 = 0;
+    const DASHBOARD_WIDTH_METERS: f32 = 1.6;
+    const VR_EVENT_MOUSE_BUTTON_UP: u32 = 302;
+    const VR_EVENT_QUIT: u32 = 700;
+    const APP_KEY: &CStr = c"challenger0303.sranibro";
+    const ICON_RGBA: &[u8] = include_bytes!("../assets/sranibro_rgba.bin");
+    const BUTTONS: [&str; 3] = ["RECENTER", "WIDE NEUTRAL", "OPEN SRANIBRO"];
+    const BUTTON_TOP: usize = 400;
+    const BUTTON_BOTTOM: usize = 520;
+    const BUTTON_WIDTH: usize = 288;
 
     type VrInit = unsafe extern "system" fn(*mut i32, i32) -> isize;
     type VrGetInterface = unsafe extern "system" fn(*const c_char, *mut i32) -> isize;
@@ -275,6 +326,57 @@ mod windows_impl {
     type GetEye = unsafe extern "system" fn(i32) -> HmdMatrix34;
     type GetOrigin = unsafe extern "system" fn() -> HmdMatrix34;
     type IsVisible = unsafe extern "system" fn(u64) -> bool;
+    type PollNextEvent = unsafe extern "system" fn(*mut VrEvent, u32) -> bool;
+    type AckQuit = unsafe extern "system" fn();
+    type PollOverlayEvent = unsafe extern "system" fn(u64, *mut VrEvent, u32) -> bool;
+    type SetInputMethod = unsafe extern "system" fn(u64, i32) -> i32;
+    type SetMouseScale = unsafe extern "system" fn(u64, *mut [f32; 2]) -> i32;
+    type CreateDashboard =
+        unsafe extern "system" fn(*mut c_char, *mut c_char, *mut u64, *mut u64) -> i32;
+    type AppManifest = unsafe extern "system" fn(*mut c_char, bool) -> i32;
+    type RemoveManifest = unsafe extern "system" fn(*mut c_char) -> i32;
+    type IdentifyApp = unsafe extern "system" fn(u32, *mut c_char) -> i32;
+
+    /// `VREvent_t`: the data union is 8-aligned on Windows, 64 bytes in total.
+    #[repr(C)]
+    #[derive(Default)]
+    struct VrEvent {
+        kind: u32,
+        device: u32,
+        age: f32,
+        data: [u64; 6],
+    }
+
+    impl VrEvent {
+        /// `VREvent_Mouse_t` x, y (from the bottom), in mouse-scale units.
+        fn mouse(&self) -> (f32, f32) {
+            (
+                f32::from_bits(self.data[0] as u32),
+                f32::from_bits((self.data[0] >> 32) as u32),
+            )
+        }
+    }
+
+    struct Dashboard {
+        dash: u64,
+        thumb: u64,
+        destroy: DestroyOverlay,
+        poll: PollOverlayEvent,
+        is_visible: IsVisible,
+        rendered: Option<VrDashboardState>,
+        rendered_at: Instant,
+        previous_rgba: Option<Vec<u8>>,
+        rgba: Vec<u8>,
+    }
+
+    impl Drop for Dashboard {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = (self.destroy)(self.thumb);
+                let _ = (self.destroy)(self.dash);
+            }
+        }
+    }
 
     #[repr(C)]
     #[derive(Default)]
@@ -306,6 +408,11 @@ mod windows_impl {
         rgba: Vec<u8>,
         world: Option<WorldApi>,
         reset_head_layout: bool,
+        poll_event: PollNextEvent,
+        ack_quit: AckQuit,
+        dashboard: Option<Dashboard>,
+        dashboard_failed: bool,
+        autostart: Option<bool>,
     }
 
     struct WorldApi {
@@ -348,7 +455,13 @@ mod windows_impl {
                 return Err(format!("OpenVR overlay interface error {interface_error}"));
             }
 
+            let mut system_error = 0;
+            let system = get_interface(c"FnTable:IVRSystem_022".as_ptr(), &mut system_error)
+                as *const *const c_void;
             let functions = (|| {
+                if system_error != 0 || system.is_null() {
+                    return Err(format!("OpenVR system interface error {system_error}"));
+                }
                 Ok::<_, String>((
                     table_fn::<CreateOverlay>(table, 1)?,
                     table_fn::<DestroyOverlay>(table, 2)?,
@@ -358,16 +471,28 @@ mod windows_impl {
                     table_fn::<ShowOverlay>(table, 41)?,
                     table_fn::<HideOverlay>(table, 42)?,
                     table_fn::<SetOverlayRaw>(table, 60)?,
+                    table_fn::<PollNextEvent>(system, 29)?,
+                    table_fn::<AckQuit>(system, 43)?,
                 ))
             })();
-            let (create, destroy, set_alpha, set_width, set_transform, show, hide, set_raw) =
-                match functions {
-                    Ok(functions) => functions,
-                    Err(error) => {
-                        shutdown();
-                        return Err(error);
-                    }
-                };
+            let (
+                create,
+                destroy,
+                set_alpha,
+                set_width,
+                set_transform,
+                show,
+                hide,
+                set_raw,
+                poll_event,
+                ack_quit,
+            ) = match functions {
+                Ok(functions) => functions,
+                Err(error) => {
+                    shutdown();
+                    return Err(error);
+                }
+            };
 
             let key = CString::new(format!("sranibro.residual.{}", std::process::id())).unwrap();
             let name = CString::new("SRanibro calibration guide").unwrap();
@@ -416,7 +541,183 @@ mod windows_impl {
                 rgba: Vec::new(),
                 world: None,
                 reset_head_layout: false,
+                poll_event,
+                ack_quit,
+                dashboard: None,
+                dashboard_failed: false,
+                autostart: None,
             })
+        }
+
+        unsafe fn interface(&self, name: &CStr) -> Result<*const *const c_void, String> {
+            let get: VrGetInterface = exported(self.module, b"VR_GetGenericInterface\0")?;
+            let mut error = 0;
+            let table = get(name.as_ptr(), &mut error) as *const *const c_void;
+            if error != 0 || table.is_null() {
+                return Err(format!("OpenVR interface {name:?} error {error}"));
+            }
+            Ok(table)
+        }
+
+        /// Drains system events; true when SteamVR asked us to quit (already acknowledged).
+        unsafe fn poll_quit(&mut self) -> bool {
+            let mut event = VrEvent::default();
+            while (self.poll_event)(&mut event, std::mem::size_of::<VrEvent>() as u32) {
+                if event.kind == VR_EVENT_QUIT {
+                    (self.ack_quit)();
+                    return true;
+                }
+            }
+            false
+        }
+
+        unsafe fn create_dashboard(&mut self) -> Result<(), String> {
+            let overlay = self.interface(c"FnTable:IVROverlay_027")?;
+            let create = table_fn::<CreateDashboard>(overlay, 65)?;
+            let (mut dash, mut thumb) = (0u64, 0u64);
+            check_overlay(
+                "create dashboard overlay",
+                create(
+                    c"sranibro.dashboard".as_ptr() as *mut c_char,
+                    c"SRanibro".as_ptr() as *mut c_char,
+                    &mut dash,
+                    &mut thumb,
+                ),
+            )?;
+            // Owned from here on, so an error below destroys both handles.
+            let dashboard = Dashboard {
+                dash,
+                thumb,
+                destroy: self.destroy,
+                poll: table_fn(overlay, 46)?,
+                is_visible: table_fn(overlay, 43)?,
+                rendered: None,
+                rendered_at: Instant::now(),
+                previous_rgba: None,
+                rgba: Vec::new(),
+            };
+            let set_width = table_fn::<SetOverlayWidth>(overlay, 21)?;
+            let set_input = table_fn::<SetInputMethod>(overlay, 48)?;
+            let set_scale = table_fn::<SetMouseScale>(overlay, 50)?;
+            check_overlay(
+                "set dashboard width",
+                set_width(dash, DASHBOARD_WIDTH_METERS),
+            )?;
+            check_overlay("set dashboard mouse input", set_input(dash, 1))?;
+            let mut scale = [WIDTH as f32, HEIGHT as f32];
+            check_overlay("set dashboard mouse scale", set_scale(dash, &mut scale))?;
+            check_overlay(
+                "set dashboard icon",
+                (self.set_raw)(thumb, ICON_RGBA.as_ptr() as *mut c_void, 256, 256, 4),
+            )?;
+            self.dashboard = Some(dashboard);
+            Ok(())
+        }
+
+        unsafe fn tick_dashboard(
+            &mut self,
+            state: &VrDashboardState,
+            actions: &mpsc::Sender<VrDashboardAction>,
+        ) {
+            if self.dashboard.is_none() && !self.dashboard_failed {
+                if let Err(error) = self.create_dashboard() {
+                    eprintln!("[steamvr] dashboard unavailable: {error}");
+                    self.dashboard_failed = true;
+                }
+            }
+            let Some(dashboard) = self.dashboard.as_mut() else {
+                return;
+            };
+            let mut event = VrEvent::default();
+            while (dashboard.poll)(
+                dashboard.dash,
+                &mut event,
+                std::mem::size_of::<VrEvent>() as u32,
+            ) {
+                if event.kind != VR_EVENT_MOUSE_BUTTON_UP {
+                    continue;
+                }
+                let (x, y) = event.mouse();
+                match hit_button(x, y) {
+                    Some(0) if !state.busy => {
+                        let _ = actions.send(VrDashboardAction::Recenter);
+                    }
+                    Some(1) if !state.busy => {
+                        let _ = actions.send(VrDashboardAction::WideNeutral);
+                    }
+                    Some(2) => restore_window(),
+                    _ => {}
+                }
+            }
+            // Render only on change, at most 10 Hz, and only while the panel is open.
+            if dashboard.rendered.as_ref() != Some(state)
+                && dashboard.rendered_at.elapsed() >= Duration::from_millis(100)
+                && (dashboard.rendered.is_none() || (dashboard.is_visible)(dashboard.dash))
+            {
+                dashboard.rendered = Some(state.clone());
+                dashboard.rendered_at = Instant::now();
+                dashboard.previous_rgba = Some(std::mem::replace(
+                    &mut dashboard.rgba,
+                    render_dashboard(state),
+                ));
+                if let Err(error) = check_overlay(
+                    "upload dashboard panel",
+                    (self.set_raw)(
+                        dashboard.dash,
+                        dashboard.rgba.as_mut_ptr().cast(),
+                        WIDTH as u32,
+                        HEIGHT as u32,
+                        4,
+                    ),
+                ) {
+                    eprintln!("[steamvr] {error}");
+                    self.dashboard = None;
+                    self.dashboard_failed = true;
+                    return;
+                }
+            }
+            self.apply_autostart(state.autostart);
+        }
+
+        unsafe fn apply_autostart(&mut self, on: bool) {
+            if self.autostart == Some(on) {
+                return;
+            }
+            self.autostart = Some(on);
+            if let Err(error) = self.set_autostart(on) {
+                eprintln!("[steamvr] autostart: {error}");
+            }
+        }
+
+        unsafe fn set_autostart(&self, on: bool) -> Result<(), String> {
+            let path = crate::config::config_path().with_file_name("sranibro.vrmanifest");
+            if !on && !path.exists() {
+                return Ok(());
+            }
+            let apps = self.interface(c"FnTable:IVRApplications_007")?;
+            let add = table_fn::<AppManifest>(apps, 0)?;
+            let remove = table_fn::<RemoveManifest>(apps, 1)?;
+            let identify = table_fn::<IdentifyApp>(apps, 11)?;
+            let auto_launch = table_fn::<AppManifest>(apps, 17)?;
+            let c_path = CString::new(path.to_string_lossy().as_bytes())
+                .map_err(|_| "manifest path contains NUL".to_string())?;
+            let key = APP_KEY.as_ptr() as *mut c_char;
+            if on {
+                let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+                std::fs::write(&path, manifest_json(&exe))
+                    .map_err(|e| format!("write {}: {e}", path.display()))?;
+                check_app(
+                    "register manifest",
+                    add(c_path.as_ptr() as *mut c_char, false),
+                )?;
+                // Lets SteamVR treat this process as the app it would auto-launch.
+                let _ = identify(std::process::id(), key);
+                check_app("enable auto-launch", auto_launch(key, true))
+            } else {
+                let _ = auto_launch(key, false);
+                let _ = remove(c_path.as_ptr() as *mut c_char);
+                std::fs::remove_file(&path).map_err(|e| format!("remove {}: {e}", path.display()))
+            }
         }
 
         unsafe fn present(
@@ -578,6 +879,7 @@ mod windows_impl {
 
     impl Drop for Api {
         fn drop(&mut self) {
+            self.dashboard = None;
             unsafe {
                 let _ = (self.hide)(self.handle);
                 let _ = (self.destroy)(self.handle);
@@ -593,22 +895,31 @@ mod windows_impl {
         visible: Arc<std::sync::atomic::AtomicBool>,
         recorder_layout: bool,
         feedback: Feedback,
+        actions: mpsc::Sender<VrDashboardAction>,
     ) {
         let mut api: Option<Api> = None;
         let mut world_requested: Option<u64> = None;
         let mut retry_at = Instant::now() - Duration::from_secs(2);
+        let mut dashboard = VrDashboardState::default();
+        let mut server_checked_at = Instant::now() - Duration::from_secs(2);
         loop {
-            let command = if world_requested.is_some() {
-                match rx.recv_timeout(Duration::from_millis(8)) {
+            let wait = if world_requested.is_some() {
+                Some(Duration::from_millis(8))
+            } else if dashboard.enabled {
+                Some(Duration::from_millis(50))
+            } else {
+                None
+            };
+            let command = match wait {
+                Some(wait) => match rx.recv_timeout(wait) {
                     Ok(c) => Some(c),
                     Err(mpsc::RecvTimeoutError::Timeout) => None,
                     Err(_) => break,
-                }
-            } else {
-                match rx.recv() {
+                },
+                None => match rx.recv() {
                     Ok(c) => Some(c),
                     Err(_) => break,
-                }
+                },
             };
             if let Some(command) = command {
                 match command {
@@ -659,7 +970,47 @@ mod windows_impl {
                             retry_at = Instant::now() - Duration::from_secs(2);
                         }
                     }
+                    Command::Dashboard(next) => dashboard = next,
                     Command::Shutdown => break,
+                }
+            }
+            if dashboard.enabled {
+                if server_checked_at.elapsed() >= Duration::from_secs(2) {
+                    server_checked_at = Instant::now();
+                    // Connecting as an overlay app would start SteamVR, so wait for vrserver.
+                    let running = vrserver_running();
+                    if running && api.is_none() {
+                        match unsafe { Api::connect() } {
+                            Ok(connected) => api = Some(connected),
+                            Err(error) => eprintln!("[steamvr] dashboard: {error}"),
+                        }
+                    } else if !running
+                        && world_requested.is_none()
+                        && api.as_ref().is_some_and(|a| !a.shown)
+                    {
+                        api = None;
+                    }
+                }
+                if let Some(a) = api.as_mut() {
+                    if unsafe { a.poll_quit() } {
+                        api = None;
+                        if world_requested.take().is_some() {
+                            feedback.lock().unwrap().fail("SteamVR quit".into());
+                        }
+                        *state.lock().unwrap() = VrOverlayState::Hidden;
+                        // vrserver lingers while shutting down; don't reconnect into it.
+                        server_checked_at = Instant::now() + Duration::from_secs(8);
+                        continue;
+                    }
+                    unsafe { a.tick_dashboard(&dashboard, &actions) };
+                }
+            } else if let Some(a) = api.as_mut() {
+                if a.dashboard.is_some() {
+                    unsafe { a.apply_autostart(false) };
+                    a.dashboard = None;
+                    if !a.shown && world_requested.is_none() {
+                        api = None;
+                    }
                 }
             }
             if let Some(session) = world_requested {
@@ -740,6 +1091,186 @@ mod windows_impl {
         } else {
             Ok(std::mem::transmute_copy(&pointer))
         }
+    }
+
+    fn check_app(operation: &str, error: i32) -> Result<(), String> {
+        if error == 0 {
+            Ok(())
+        } else {
+            Err(format!(
+                "{operation} failed with OpenVR application error {error}"
+            ))
+        }
+    }
+
+    fn manifest_json(exe: &Path) -> String {
+        let exe = exe
+            .to_string_lossy()
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"");
+        let key = APP_KEY.to_str().unwrap();
+        format!(
+            r#"{{
+  "source": "builtin",
+  "applications": [{{
+    "app_key": "{key}",
+    "launch_type": "binary",
+    "binary_path_windows": "{exe}",
+    "is_dashboard_overlay": true,
+    "strings": {{ "en_us": {{ "name": "SRanibro", "description": "Eye tracking for VRChat" }} }}
+  }}]
+}}
+"#
+        )
+    }
+
+    fn vrserver_running() -> bool {
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+            TH32CS_SNAPPROCESS,
+        };
+        unsafe {
+            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snapshot == INVALID_HANDLE_VALUE {
+                return false;
+            }
+            let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+            entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            let mut found = false;
+            let mut ok = Process32FirstW(snapshot, &mut entry);
+            while ok != 0 && !found {
+                let name = &entry.szExeFile;
+                let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+                found = String::from_utf16_lossy(&name[..len]).eq_ignore_ascii_case("vrserver.exe");
+                ok = Process32NextW(snapshot, &mut entry);
+            }
+            CloseHandle(snapshot);
+            found
+        }
+    }
+
+    fn restore_window() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+        };
+        let hwnd = crate::ui::NATIVE_DRAG_HWND.load(std::sync::atomic::Ordering::Acquire);
+        if hwnd == 0 {
+            return;
+        }
+        unsafe {
+            let hwnd = hwnd as _;
+            ShowWindow(
+                hwnd,
+                if IsIconic(hwnd) != 0 {
+                    SW_RESTORE
+                } else {
+                    SW_SHOW
+                },
+            );
+            SetForegroundWindow(hwnd);
+        }
+    }
+
+    fn button_left(index: usize) -> usize {
+        32 + index * (BUTTON_WIDTH + 32)
+    }
+
+    /// Mouse y arrives measured from the bottom of the panel.
+    fn hit_button(x: f32, y_from_bottom: f32) -> Option<usize> {
+        let y = HEIGHT as f32 - y_from_bottom;
+        if !(BUTTON_TOP as f32..BUTTON_BOTTOM as f32).contains(&y) {
+            return None;
+        }
+        (0..BUTTONS.len())
+            .find(|&i| (button_left(i) as f32..(button_left(i) + BUTTON_WIDTH) as f32).contains(&x))
+    }
+
+    fn render_dashboard(state: &VrDashboardState) -> Vec<u8> {
+        const TEXT: [u8; 4] = [240, 244, 249, 255];
+        const DIM: [u8; 4] = [171, 185, 199, 255];
+        const TRACK: [u8; 4] = [30, 44, 58, 255];
+        const ACCENT: [u8; 4] = [75, 223, 255, 255];
+        const LIVE: [u8; 4] = [85, 235, 151, 255];
+        const AMBER: [u8; 4] = [255, 194, 77, 255];
+        let mut rgba = vec![0u8; WIDTH * HEIGHT * 4];
+        fill_rect(&mut rgba, 0, 0, WIDTH, HEIGHT, [6, 10, 17, 245]);
+        fill_rect(&mut rgba, 0, 0, WIDTH, 88, [11, 21, 32, 255]);
+        let state_color = if state.tracking { LIVE } else { AMBER };
+        fill_rect(&mut rgba, 0, 82, WIDTH, 88, state_color);
+        draw_text_centered(&mut rgba, 26, "SRANIBRO", 4, ACCENT);
+        let device = if state.device.is_empty() {
+            "-"
+        } else {
+            &state.device
+        };
+        draw_text(
+            &mut rgba,
+            64,
+            116,
+            &format!("DEVICE   {}", device.to_ascii_uppercase()),
+            3,
+            TEXT,
+        );
+        draw_text(
+            &mut rgba,
+            64,
+            160,
+            if state.tracking {
+                "TRACKING LIVE"
+            } else {
+                "TRACKING PAUSED"
+            },
+            3,
+            state_color,
+        );
+        draw_text(
+            &mut rgba,
+            64,
+            204,
+            &format!("IN {} HZ    OUT {} HZ", state.input_hz, state.output_hz),
+            3,
+            DIM,
+        );
+        for (eye, (label, openness)) in ["L", "R"].iter().zip(state.openness).enumerate() {
+            let top = 256 + eye * 44;
+            draw_text(&mut rgba, 64, top + 2, label, 3, TEXT);
+            fill_rect(&mut rgba, 112, top, WIDTH - 64, top + 28, TRACK);
+            if let Some(percent) = openness {
+                let right = 112 + (WIDTH - 176) * usize::from(percent.min(100)) / 100;
+                fill_rect(&mut rgba, 112, top, right, top + 28, LIVE);
+            }
+        }
+        if state.busy {
+            draw_text_centered(&mut rgba, 366, "GUIDED CALIBRATION RUNNING", 2, AMBER);
+        }
+        for (index, label) in BUTTONS.iter().enumerate() {
+            let enabled = index == 2 || !state.busy;
+            let (fill, color) = match (index, enabled) {
+                (2, _) => ([40, 60, 80, 255], TEXT),
+                (_, true) => (ACCENT, [6, 10, 17, 255]),
+                (_, false) => (TRACK, [90, 100, 110, 255]),
+            };
+            let left = button_left(index);
+            fill_rect(
+                &mut rgba,
+                left,
+                BUTTON_TOP,
+                left + BUTTON_WIDTH,
+                BUTTON_BOTTOM,
+                fill,
+            );
+            let text_width = label.len() * 9 * 2;
+            draw_text(
+                &mut rgba,
+                left + (BUTTON_WIDTH - text_width) / 2,
+                (BUTTON_TOP + BUTTON_BOTTOM) / 2 - 8,
+                label,
+                2,
+                color,
+            );
+        }
+        rgba
     }
 
     fn check_overlay(operation: &str, error: i32) -> Result<(), String> {
@@ -1249,6 +1780,49 @@ mod windows_impl {
         }
 
         #[test]
+        fn dashboard_event_abi_and_button_hits() {
+            assert_eq!(std::mem::size_of::<VrEvent>(), 64);
+            let mut event = VrEvent::default();
+            event.data[0] = u64::from(10.5f32.to_bits()) | (u64::from(2.0f32.to_bits()) << 32);
+            assert_eq!(event.mouse(), (10.5, 2.0));
+            let middle = (BUTTON_TOP + BUTTON_BOTTOM) as f32 / 2.0;
+            let from_bottom = HEIGHT as f32 - middle;
+            for i in 0..3 {
+                let x = (button_left(i) + BUTTON_WIDTH / 2) as f32;
+                assert_eq!(hit_button(x, from_bottom), Some(i));
+                // Same pixel row measured from the top must miss: y is flipped.
+                assert_eq!(hit_button(x, middle), None);
+            }
+            assert_eq!(hit_button(10.0, from_bottom), None);
+        }
+
+        #[test]
+        fn manifest_points_at_the_exe_as_a_dashboard_overlay() {
+            let json = manifest_json(Path::new(r"C:\Apps\SRanibro\sranibro.exe"));
+            assert!(json.contains(r#""binary_path_windows": "C:\\Apps\\SRanibro\\sranibro.exe""#));
+            assert!(json.contains(r#""is_dashboard_overlay": true"#));
+            assert!(json.contains(r#""app_key": "challenger0303.sranibro""#));
+        }
+
+        #[test]
+        fn dashboard_panel_renders_full_canvas_and_greys_out_when_busy() {
+            let mut state = VrDashboardState {
+                enabled: true,
+                device: "xr5".into(),
+                tracking: true,
+                openness: [Some(80), None],
+                ..Default::default()
+            };
+            let idle = render_dashboard(&state);
+            assert_eq!(idle.len(), WIDTH * HEIGHT * 4);
+            let pixel = ((BUTTON_TOP + 4) * WIDTH + button_left(0) + 4) * 4;
+            assert_eq!(&idle[pixel..pixel + 3], &[75, 223, 255]);
+            state.busy = true;
+            let busy = render_dashboard(&state);
+            assert_eq!(&busy[pixel..pixel + 3], &[30, 44, 58]);
+        }
+
+        #[test]
         fn reads_escaped_runtime_paths() {
             let text =
                 r#"{"runtime":["C:\\Program Files (x86)\\Steam\\steamapps\\common\\SteamVR"]}"#;
@@ -1334,8 +1908,9 @@ fn worker_main(
     visible: Arc<std::sync::atomic::AtomicBool>,
     recorder_layout: bool,
     feedback: Feedback,
+    actions: mpsc::Sender<VrDashboardAction>,
 ) {
-    windows_impl::run(rx, state, visible, recorder_layout, feedback)
+    windows_impl::run(rx, state, visible, recorder_layout, feedback, actions)
 }
 
 #[cfg(windows)]

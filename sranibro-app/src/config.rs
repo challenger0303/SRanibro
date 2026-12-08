@@ -800,6 +800,8 @@ impl Default for Output {
 pub struct Ui {
     pub inference_enabled: bool,
     pub steamvr_overlay: bool,
+    pub steamvr_dashboard: bool,
+    pub steamvr_autostart: bool,
     pub eye_camera_preview: bool,
     pub recording_audio_cues: bool,
     pub wearing_memory_enabled: bool,
@@ -844,6 +846,8 @@ impl Default for Ui {
         Self {
             inference_enabled: true,
             steamvr_overlay: true,
+            steamvr_dashboard: true,
+            steamvr_autostart: false,
             eye_camera_preview: false,
             recording_audio_cues: true,
             wearing_memory_enabled: true,
@@ -1695,6 +1699,8 @@ eye_image_port = 5556
 
 [ui]
 steamvr_overlay = true
+steamvr_dashboard = true
+steamvr_autostart = false
 eye_camera_preview = false
 recording_audio_cues = true
 wearing_memory_enabled = true

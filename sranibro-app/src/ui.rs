@@ -49,7 +49,10 @@ use crate::reseat_assist::{
     ReferenceContext as ReseatReferenceContext,
 };
 use crate::theme::*;
-use crate::vr_research_overlay::{VrEyePose, VrGuideState, VrResearchOverlay, VrTargetFrame};
+use crate::vr_research_overlay::{
+    VrDashboardAction, VrDashboardState, VrEyePose, VrGuideState, VrResearchOverlay,
+    VrTargetFrame,
+};
 use crate::wear_memory::{
     CaptureReason as WearCaptureReason, Context as WearMemoryContext, Event as WearMemoryEvent,
     LiveCalibration as WearLiveCalibration, Memory as WearMemory,
@@ -62,7 +65,7 @@ use crate::wink_fit::{
 };
 
 #[cfg(windows)]
-static NATIVE_DRAG_HWND: AtomicIsize = AtomicIsize::new(0);
+pub(crate) static NATIVE_DRAG_HWND: AtomicIsize = AtomicIsize::new(0);
 #[cfg(windows)]
 static NATIVE_DRAG_OLD_PROC: AtomicIsize = AtomicIsize::new(0);
 #[cfg(windows)]
@@ -3057,6 +3060,7 @@ impl eframe::App for App {
             self.update_unified_calibration();
             self.update_reseat_assist();
             self.sync_gaze_residual_vr_overlay();
+            self.sync_steamvr_dashboard();
             self.update_wide_capture();
             self.update_brow_capture();
             self.apply_wide_fit_result_if_ready();
@@ -3113,6 +3117,7 @@ impl eframe::App for App {
         self.update_unified_calibration();
         self.update_reseat_assist();
         self.sync_gaze_residual_vr_overlay();
+        self.sync_steamvr_dashboard();
         self.update_wide_capture();
         self.update_brow_capture();
         self.apply_wide_fit_result_if_ready();
@@ -3671,6 +3676,55 @@ impl App {
                 _ => None,
             });
         self.vr_research_overlay.present(enabled, frame);
+    }
+
+    fn sync_steamvr_dashboard(&mut self) {
+        let results = *self.tele.results.lock().unwrap();
+        let openness =
+            results.map(|r| r.openness_valid.then(|| (r.openness.clamp(0.0, 1.0) * 100.0) as u8));
+        self.vr_research_overlay.dashboard(VrDashboardState {
+            enabled: self.config.ui.steamvr_dashboard,
+            autostart: self.config.ui.steamvr_autostart,
+            device: self.pipeline.device_key.clone(),
+            tracking: !self.pipeline.paused.load(Ordering::Relaxed),
+            input_hz: self.rates[0].max(self.rates[2]).round() as u16,
+            output_hz: self.rates[4].round() as u16,
+            openness,
+            busy: self.guided_capture_running(),
+        });
+        for action in self.vr_research_overlay.take_dashboard_actions() {
+            if self.guided_capture_running() {
+                continue;
+            }
+            match action {
+                VrDashboardAction::Recenter => self.recenter_from_ui(),
+                VrDashboardAction::WideNeutral => self.set_wide_neutral_from_ui(),
+            }
+        }
+    }
+
+    fn recenter_from_ui(&mut self) {
+        self.begin_wearing_memory_edit();
+        self.pipeline.recenter.store(true, Ordering::Relaxed);
+        self.wear_memory_draft = WearingMemoryDraft {
+            recentered: true,
+            message: Some((
+                "Learning the open reference. Keep both eyes relaxed, then check both closed points in Wearing memory."
+                    .into(),
+                ACCENT,
+            )),
+            ..Default::default()
+        };
+    }
+
+    fn set_wide_neutral_from_ui(&mut self) {
+        self.pipeline.recenter_wide_neutral();
+        self.wear_memory_draft.wide_neutral_set = true;
+        self.events.push((
+            now_hms(),
+            "Learning Wide neutral - keep both eyes relaxed for one second".into(),
+            ACCENT,
+        ));
     }
 
     fn start_gaze_residual_capture(&mut self) {
@@ -14335,17 +14389,7 @@ impl App {
                     })
                     .inner;
                 if recenter_response.clicked() {
-                    self.begin_wearing_memory_edit();
-                    self.pipeline.recenter.store(true, Ordering::Relaxed);
-                    self.wear_memory_draft = WearingMemoryDraft {
-                        recentered: true,
-                        message: Some((
-                            "Learning the open reference. Keep both eyes relaxed, then check both closed points in Wearing memory."
-                                .into(),
-                            ACCENT,
-                        )),
-                        ..Default::default()
-                    };
+                    self.recenter_from_ui();
                 }
                 ui.add_space(SP2);
                 let wide_neutral = egui::Button::new(
@@ -14363,13 +14407,7 @@ impl App {
                         "Keep both eyes relaxed. Resets Wide's neutral level only; eyelid and brow settings stay unchanged. The current saved Wide level is ignored until the wearing match changes.",
                     );
                 if wide_neutral_response.clicked() {
-                    self.pipeline.recenter_wide_neutral();
-                    self.wear_memory_draft.wide_neutral_set = true;
-                    self.events.push((
-                        now_hms(),
-                        "Learning Wide neutral - keep both eyes relaxed for one second".into(),
-                        ACCENT,
-                    ));
+                    self.set_wide_neutral_from_ui();
                 }
                 ui.add_space(SP2);
                 let rec_on = self.pipeline.diag_rec.load(Ordering::Relaxed);
@@ -16871,6 +16909,38 @@ impl App {
 
         });
         ui.add_space(SP3);
+
+        #[cfg(windows)]
+        {
+            card().show(ui, |ui| {
+                ui.set_width(cw - 2.0 * CARD_PAD);
+                ui.label(h3("SteamVR"));
+                ui.add_space(SP2);
+                let mut changed = ui
+                    .checkbox(&mut self.config.ui.steamvr_dashboard, "Show in SteamVR dashboard")
+                    .changed();
+                changed |= ui
+                    .add_enabled(
+                        self.config.ui.steamvr_dashboard,
+                        egui::Checkbox::new(
+                            &mut self.config.ui.steamvr_autostart,
+                            "Start SRanibro with SteamVR",
+                        ),
+                    )
+                    .changed();
+                ui.label(prose("The dashboard icon shows status, Recenter, Set Wide neutral and a button that brings this window back."));
+                if changed {
+                    if let Err(error) = self.config.save(&crate::config::config_path()) {
+                        self.events.push((
+                            now_hms(),
+                            format!("Could not save SteamVR setting: {error}"),
+                            ERR,
+                        ));
+                    }
+                }
+            });
+            ui.add_space(SP3);
+        }
 
         #[cfg(target_os = "linux")]
         {
