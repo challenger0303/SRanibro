@@ -578,10 +578,12 @@ mod windows_impl {
             let overlay = self.interface(c"FnTable:IVROverlay_027")?;
             let create = table_fn::<CreateDashboard>(overlay, 65)?;
             let (mut dash, mut thumb) = (0u64, 0u64);
+            // Overlay keys are session-global; two builds may share one SteamVR session.
+            let key = CString::new(format!("{}.dashboard", app_key().trim_end_matches(".app"))).unwrap();
             check_overlay(
                 "create dashboard overlay",
                 create(
-                    c"sranibro.dashboard".as_ptr() as *mut c_char,
+                    key.as_ptr() as *mut c_char,
                     c"SRanibro".as_ptr() as *mut c_char,
                     &mut dash,
                     &mut thumb,
@@ -978,7 +980,11 @@ mod windows_impl {
                         }
                     }
                     Command::Dashboard(next) => {
-                        cleanup_pending = !next.enabled && manifest_path().exists();
+                        // A close-only connection has autostart None, so flag it for release too.
+                        let close_released =
+                            dashboard.close_with_steamvr && !next.close_with_steamvr && api.is_some();
+                        cleanup_pending =
+                            !next.enabled && (manifest_path().exists() || close_released);
                         dashboard = next;
                     }
                     Command::Shutdown => break,
