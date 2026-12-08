@@ -13,6 +13,8 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 #[cfg(windows)]
+use std::os::windows::process::CommandExt;
+#[cfg(windows)]
 use std::process::Command;
 use std::ptr;
 
@@ -852,6 +854,7 @@ fn steam_registry_roots() -> Vec<PathBuf> {
     for (key, value) in queries {
         let Ok(output) = Command::new(&reg)
             .args(["query", key, "/v", value])
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW: find() runs from the windowed UI
             .output()
         else {
             continue;
