@@ -510,7 +510,11 @@ mod win {
 
     pub fn cmd_custom() {
         match ensure_capture_ready() {
-            Ok(()) => println!("Tobii runtime stopped; SRanibro can open the eye tracker."),
+            Ok(()) => {
+                // why: `custom` leaves the runtime stopped on purpose; main()'s give-back guard must not undo it.
+                STOPPED.lock().unwrap().clear();
+                println!("Tobii runtime stopped; SRanibro can open the eye tracker.");
+            }
             Err(e) => eprintln!("[tobii] {e}"),
         }
     }
