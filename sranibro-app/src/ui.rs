@@ -17557,16 +17557,15 @@ impl App {
                 self.last = [0; 5];
                 self.last_t = Instant::now();
                 self.events.push((now_hms(), "Assets reloaded".into(), OK));
-                self.setup_assets = self.setup_check();
                 self.reload_msg = Some((startup_notice.unwrap_or_else(|| "reloaded ✓".into()), OK));
             }
             Err(e) => {
                 eprintln!("[ui] reload failed: {e}");
                 self.reload_msg = Some((format!("reload failed: {e}"), ERR));
-                // The settings changed even though tracking didn't start; Setup must show what they need.
-                self.setup_assets = self.setup_check();
             }
         }
+        // Also after a failed reload: the settings changed even though tracking didn't start.
+        self.setup_assets = self.setup_check();
     }
 }
 
