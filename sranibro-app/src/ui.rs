@@ -16481,6 +16481,10 @@ impl App {
     /// Re-checks the Setup items when the window gains focus (and on the first frame), so
     /// something installed in another window shows up without a restart.
     fn recheck_setup_on_focus(&mut self, ctx: &egui::Context) {
+        // Wait for a running reload (startup included) so it doesn't use up the first focus gain.
+        if self.reload_job.is_some() {
+            return;
+        }
         let focused = ctx.input(|input| input.focused);
         let gained = match self.setup_focused.replace(focused) {
             None => true,
@@ -16495,10 +16499,7 @@ impl App {
             .setup_assets
             .iter()
             .any(|a| a.fix == crate::config::AssetFix::FindSranipal && !a.present);
-        if sranipal_missing
-            && self.sranipal_discovery_job.is_none()
-            && self.reload_job.is_none()
-        {
+        if sranipal_missing && self.sranipal_discovery_job.is_none() {
             self.start_sranipal_discovery(ctx, true, true);
         }
     }
