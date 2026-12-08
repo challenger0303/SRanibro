@@ -346,14 +346,32 @@ mod win {
     }
 
     fn start(svc: &Sc) -> io::Result<()> {
-        if unsafe { StartServiceW(svc.0, 0, null()) } != 0 {
-            return Ok(());
-        }
-        let e = io::Error::last_os_error();
-        if e.raw_os_error() == Some(ERROR_SERVICE_ALREADY_RUNNING as i32) {
-            Ok(())
-        } else {
-            Err(e)
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut st: SERVICE_STATUS = unsafe { std::mem::zeroed() };
+        loop {
+            if unsafe { StartServiceW(svc.0, 0, null()) } != 0 {
+                return Ok(());
+            }
+            let e = io::Error::last_os_error();
+            let code = e.raw_os_error();
+            if code != Some(ERROR_SERVICE_ALREADY_RUNNING as i32)
+                && code != Some(ERROR_SERVICE_CANNOT_ACCEPT_CTRL as i32)
+            {
+                return Err(e);
+            }
+            // why: a stop that outlived stop()'s deadline refuses StartServiceW; wait for it, then start again.
+            let stopping = unsafe { QueryServiceStatus(svc.0, &mut st) } != 0
+                && st.dwCurrentState == SERVICE_STOP_PENDING;
+            if !stopping {
+                return if code == Some(ERROR_SERVICE_ALREADY_RUNNING as i32) { Ok(()) } else { Err(e) };
+            }
+            if Instant::now() > deadline {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "the service was still stopping after 10 seconds",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(200));
         }
     }
 
