@@ -1470,8 +1470,8 @@ impl Config {
             {
                 let model = Some(crate::ml::external_eyelid::resolve(self.xr5_research.model_file()));
                 let runtime = crate::ml::external_eyelid::runtime_library_path().ok();
-                out.push(AssetStatus { label: "XR5 eyelid model", present: exists(&model), path: model, required: true, gates: "Restore the models folder from the SRanibro ZIP.".into(), fix: AssetFix::None });
-                out.push(AssetStatus { label: "XR5 model runtime", present: exists(&runtime), path: runtime, required: true, gates: "Restore the model-runtime folder from the SRanibro ZIP.".into(), fix: AssetFix::None });
+                out.push(AssetStatus { label: "XR5 eyelid model", present: exists(&model), path: model, required: true, gates: "Restore the models folder from the SRanibro release archive.".into(), fix: AssetFix::None });
+                out.push(AssetStatus { label: "XR5 model runtime", present: exists(&runtime), path: runtime, required: true, gates: "Restore the model-runtime folder from the SRanibro release archive.".into(), fix: AssetFix::None });
             }
         } else {
             let ml = self.ml_params_path();
