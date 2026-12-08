@@ -16406,7 +16406,11 @@ impl App {
                     OK,
                 ));
                 self.sranipal_discovery_job = None;
-                if self.sranipal_apply_found {
+                // apply_and_reload silently discards these captures; leave the found path to the user.
+                let capturing = self.wide.is_running()
+                    || self.gaze_center_capture.is_some()
+                    || self.geometry_evidence_locked();
+                if self.sranipal_apply_found && !capturing {
                     self.apply_and_reload();
                 }
             }
