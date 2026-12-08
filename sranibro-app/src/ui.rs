@@ -2373,6 +2373,15 @@ struct App {
     brow_last_frames: [u64; 2],
     trainer: BrowTrainer,
     train_applied: bool,
+    setup_assets: Vec<crate::config::AssetStatus>,
+    /// Last seen window focus; `None` until the first frame, which counts as gaining it.
+    setup_focused: Option<bool>,
+    /// Save and reload as soon as the running SRanipal search finds it.
+    sranipal_apply_found: bool,
+    /// The running search was started by a focus change, not a click: no "not found" message.
+    sranipal_quiet: bool,
+    setup_confirm: Option<crate::config::AssetFix>,
+    setup_training_job: bool,
     fitter: BrowFitter,
     fit_applied: bool,
     wide: WideCalib,
@@ -2540,6 +2549,12 @@ impl App {
             brow_last_frames: [0; 2],
             trainer: BrowTrainer::new(),
             train_applied: false,
+            setup_assets: Vec::new(),
+            setup_focused: None,
+            sranipal_apply_found: false,
+            sranipal_quiet: false,
+            setup_confirm: None,
+            setup_training_job: false,
             fitter: BrowFitter::new(),
             fit_applied: false,
             wide: WideCalib::new(),
@@ -2982,6 +2997,8 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_eyelid_reset();
         self.poll_reload();
+        self.poll_sranipal_discovery();
+        self.recheck_setup_on_focus(ctx);
         if self.reload_job.is_some() {
             if ctx.input(|input| input.viewport().minimized.unwrap_or(false)) {
                 ctx.request_repaint_after(Duration::from_millis(250));
@@ -16374,7 +16391,7 @@ impl App {
         self.hot_load_brow_model(&brow_bin);
     }
 
-    fn settings(&mut self, ui: &mut egui::Ui) {
+    fn poll_sranipal_discovery(&mut self) {
         let discovery_poll = self
             .sranipal_discovery_job
             .as_ref()
@@ -16387,17 +16404,22 @@ impl App {
                     OK,
                 ));
                 self.sranipal_discovery_job = None;
+                if self.sranipal_apply_found {
+                    self.apply_and_reload();
+                }
             }
             Some(Ok(None)) => {
-                self.reload_msg = Some((
-                    if cfg!(target_os = "linux") {
-                        "EyePrediction model was not found. Choose its params file manually."
-                    } else {
-                        "SRanipal was not found. Choose sr_runtime.exe manually."
-                    }
-                    .into(),
-                    WARN,
-                ));
+                if !self.sranipal_quiet {
+                    self.reload_msg = Some((
+                        if cfg!(target_os = "linux") {
+                            "EyePrediction model was not found. Choose its params file manually."
+                        } else {
+                            "SRanipal was not found. Choose sr_runtime.exe manually."
+                        }
+                        .into(),
+                        WARN,
+                    ));
+                }
                 self.sranipal_discovery_job = None;
             }
             Some(Err(mpsc::TryRecvError::Disconnected)) => {
@@ -16406,7 +16428,197 @@ impl App {
             }
             Some(Err(mpsc::TryRecvError::Empty)) | None => {}
         }
+    }
 
+    fn start_sranipal_discovery(&mut self, ctx: &egui::Context, apply_found: bool, quiet: bool) {
+        let (sender, receiver) = mpsc::channel();
+        let context = ctx.clone();
+        std::thread::spawn(move || {
+            let found = crate::sranipal_discovery::discover();
+            let _ = sender.send(found);
+            context.request_repaint();
+        });
+        self.sranipal_discovery_job = Some(receiver);
+        self.sranipal_apply_found = apply_found;
+        self.sranipal_quiet = quiet;
+        if !quiet {
+            self.reload_msg = Some((
+                if cfg!(target_os = "linux") {
+                    "Searching for the EyePrediction model..."
+                } else {
+                    "Searching for sr_runtime.exe..."
+                }
+                .into(),
+                ACCENT,
+            ));
+        }
+    }
+
+    /// Re-checks the Setup items when the window gains focus (and on the first frame), so
+    /// something installed in another window shows up without a restart.
+    fn recheck_setup_on_focus(&mut self, ctx: &egui::Context) {
+        let focused = ctx.input(|input| input.focused);
+        let gained = match self.setup_focused.replace(focused) {
+            None => true,
+            Some(was) => focused && !was,
+        };
+        if !gained || (!self.setup_assets.is_empty() && self.setup_assets.iter().all(|a| a.present)) {
+            return;
+        }
+        self.setup_assets = self.config.check_assets();
+        let sranipal_missing = self
+            .setup_assets
+            .iter()
+            .any(|a| a.fix == crate::config::AssetFix::FindSranipal && !a.present);
+        // An explicit ml_model file wins over any found folder, so searching cannot fix it.
+        if sranipal_missing
+            && self.config.assets.ml_model.as_deref().unwrap_or("").trim().is_empty()
+            && self.sranipal_discovery_job.is_none()
+            && self.reload_job.is_none()
+        {
+            self.start_sranipal_discovery(ctx, true, true);
+        }
+    }
+
+    fn setup_card(&mut self, ui: &mut egui::Ui, cw: f32) {
+        use crate::config::AssetFix;
+        if self.setup_training_job && !self.trainer.is_running() {
+            self.setup_training_job = false;
+            self.setup_assets = self.config.check_assets();
+        }
+        let searching = self.sranipal_discovery_job.is_some();
+        let training = self.trainer.is_running();
+        let mut clicked = None;
+        card().show(ui, |ui| {
+            ui.set_width(cw - 2.0 * CARD_PAD);
+            ui.label(h3("Setup"));
+            ui.add_space(SP2);
+            for item in &self.setup_assets {
+                ui.horizontal_wrapped(|ui| {
+                    let (mark, color) = match (item.present, item.required) {
+                        (true, _) => ("✓", OK),
+                        (false, true) => ("×", ERR),
+                        (false, false) => ("×", TEXT2),
+                    };
+                    ui.label(egui::RichText::new(mark).strong().color(color));
+                    ui.label(egui::RichText::new(item.label).size(12.0 * S));
+                    if !item.required {
+                        ui.label(label("optional"));
+                    }
+                    if item.present {
+                        return;
+                    }
+                    let mut button = |ui: &mut egui::Ui, text: &str, enabled: bool, fix: AssetFix| {
+                        if ui.add_enabled(enabled, egui::Button::new(text)).clicked() {
+                            clicked = Some(fix);
+                        }
+                    };
+                    match item.fix {
+                        AssetFix::None => {}
+                        AssetFix::OpenUrl(_) => button(ui, "Get", true, item.fix),
+                        AssetFix::FindSranipal => {
+                            button(ui, if searching { "Searching..." } else { "Find" }, !searching, item.fix);
+                            button(ui, "Get SRanipal", true, AssetFix::OpenUrl(crate::config::VIVE_CONSOLE_URL));
+                        }
+                        AssetFix::InstallVrcftModule => button(ui, "Install", true, item.fix),
+                        AssetFix::InstallTrainingEnv => {
+                            button(ui, if training { "Installing..." } else { "Install" }, !training, item.fix)
+                        }
+                    }
+                });
+                if !item.present {
+                    ui.label(label(&item.gates));
+                }
+            }
+            if self.setup_assets.iter().all(|a| a.present) {
+                ui.label(label("Everything this headset needs is in place."));
+            }
+            if let Some(fix) = self.setup_confirm {
+                let question = match fix {
+                    AssetFix::InstallVrcftModule => {
+                        "Close VRCFaceTracking first: its module files will be replaced.".to_string()
+                    }
+                    _ => format!(
+                        "Downloads uv, Python 3.12 and CPU PyTorch ({}) into the data folder.",
+                        crate::setup_install::TRAINING_ENV_SIZE
+                    ),
+                };
+                ui.add_space(SP2);
+                ui.label(egui::RichText::new(question).size(11.0 * S).color(WARN));
+                ui.horizontal(|ui| {
+                    if ui.button("Continue").clicked() {
+                        clicked = Some(fix);
+                    }
+                    if ui.button("Cancel").clicked() {
+                        self.setup_confirm = None;
+                    }
+                });
+            }
+            if self.setup_training_job {
+                if let TrainStatus::Running { stage, log } = self.trainer.status() {
+                    let last = log.last().map(String::as_str).unwrap_or("");
+                    ui.label(label(&format!("{}: {last}", stage.label())));
+                }
+            }
+        });
+        if let Some(fix) = clicked {
+            self.run_setup_fix(ui.ctx(), fix);
+        }
+    }
+
+    fn run_setup_fix(&mut self, ctx: &egui::Context, fix: crate::config::AssetFix) {
+        use crate::config::AssetFix;
+        let confirmed = self.setup_confirm.take() == Some(fix);
+        match fix {
+            AssetFix::None => {}
+            AssetFix::OpenUrl(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
+            AssetFix::FindSranipal => self.start_sranipal_discovery(ctx, true, false),
+            AssetFix::InstallVrcftModule => {
+                let Some(dest) = crate::setup_install::vrcft_module_dir() else {
+                    self.reload_msg = Some(("APPDATA is not set; install the VRCFT module by hand.".into(), ERR));
+                    return;
+                };
+                let Some(zip) = crate::setup_install::bundled_vrcft_zip() else {
+                    self.reload_msg = Some((
+                        format!("{} is not beside SRanibro; restore it from the release ZIP.", crate::setup_install::VRCFT_MODULE_ZIP),
+                        ERR,
+                    ));
+                    return;
+                };
+                let replacing = std::fs::read_dir(&dest).is_ok_and(|mut d| d.next().is_some());
+                if replacing && !confirmed {
+                    self.setup_confirm = Some(fix);
+                    return;
+                }
+                self.reload_msg = Some(match crate::setup_install::install_vrcft_module(&zip, &dest) {
+                    Ok(_) => (format!("VRCFT module installed in {}. Restart VRCFaceTracking.", dest.display()), OK),
+                    Err(e) => (format!("VRCFT module install failed: {e}"), ERR),
+                });
+                self.setup_assets = self.config.check_assets();
+            }
+            AssetFix::InstallTrainingEnv => {
+                if !confirmed {
+                    self.setup_confirm = Some(fix);
+                    return;
+                }
+                let Some(veb) = self.config.vr_eyebrow_dir_path() else { return };
+                let data = crate::config::base_dir();
+                match self.trainer.start_job(crate::brow_train::Stage::Setup, move |log| {
+                    crate::setup_install::install_training_env(log, &data, &veb)
+                }) {
+                    Ok(()) => {
+                        // Done reports the venv's python, not a model: keep it from being hot-loaded.
+                        self.train_applied = true;
+                        self.setup_training_job = true;
+                        self.reload_msg = Some(("Installing training tools…".into(), ACCENT));
+                    }
+                    Err(e) => self.reload_msg = Some((format!("Could not start: {e}"), ERR)),
+                }
+            }
+        }
+    }
+
+    fn settings(&mut self, ui: &mut egui::Ui) {
         if self.gaze_residual_capture.is_running() {
             ui.label(
                 egui::RichText::new(
@@ -16448,6 +16660,8 @@ impl App {
                     .show(ui, |ui| {
                         let cw = cw.min(ui.available_width());
                         ui.set_width(cw);
+                        self.setup_card(ui, cw);
+                        ui.add_space(SP3);
                         ui.push_id(self.settings_tab, |ui| match self.settings_tab {
                             SettingsTab::Tracking => self.settings_tracking(ui, cw, &mut do_reload),
                             SettingsTab::Output => self.settings_output(ui, cw, &mut do_reload),
@@ -16691,25 +16905,7 @@ impl App {
                 self.sranipal_discovery_job.is_some(),
             ) {
                 match action {
-                    SranipalPathAction::StartAuto => {
-                        let (sender, receiver) = mpsc::channel();
-                        let context = ui.ctx().clone();
-                        std::thread::spawn(move || {
-                            let found = crate::sranipal_discovery::discover();
-                            let _ = sender.send(found);
-                            context.request_repaint();
-                        });
-                        self.sranipal_discovery_job = Some(receiver);
-                        self.reload_msg = Some((
-                            if cfg!(target_os = "linux") {
-                                "Searching for the EyePrediction model..."
-                            } else {
-                                "Searching for sr_runtime.exe..."
-                            }
-                            .into(),
-                            ACCENT,
-                        ));
-                    }
+                    SranipalPathAction::StartAuto => self.start_sranipal_discovery(ui.ctx(), false, false),
                     SranipalPathAction::Message(result) => {
                         self.reload_msg = Some(match result {
                             Ok(message) => (message, OK),
@@ -17311,6 +17507,7 @@ impl App {
                 self.last = [0; 5];
                 self.last_t = Instant::now();
                 self.events.push((now_hms(), "Assets reloaded".into(), OK));
+                self.setup_assets = self.config.check_assets();
                 self.reload_msg = Some((startup_notice.unwrap_or_else(|| "reloaded ✓".into()), OK));
             }
             Err(e) => {

@@ -11,20 +11,25 @@ SRanibroは、対応VR HMDのアイカメラ映像を使い、まぶた・見開
 ## 1. 必要なもの
 
 - Windows 10 / 11 x64
-- 対応HMDとメーカーの通常ソフトウェア
-  - Pimax Crystal / Crystal Super（VR4）
-  - StarVR One
-  - Varjo（対応カメラ経路）
-  - PlayStation VR2（PSVR2Toolkit経由）
-  - Pimax Dream Air / SE（XR5、ベータ対応）
-- 利用できるSRanipalインストールとEyePredictionモデル（同梱のXR5専用モデルを使う場合は不要）
-- VRChatへ送る場合は、VRCFaceTrackingと対応アバター
+- 対応HMDとメーカーの通常ソフトウェア。VRChatへ送る場合は、VRCFaceTrackingと対応アバター
 
-**Dream Air / SE（XR5）**の新規設定は、**Tracking & device → XR5 tracking → XR5 native model**が標準です。既存のSRanipal選択は保持するので、変更したい場合はここで切り替えてください。開閉とEyeWideに対応し、Squeezeは未対応です。Pythonは不要です。従来の**SRanipal + image transform**も選べますが、そちらはSRanipalモデルが必要です。旧XR5 EyeWideの学習項目は、そのフォールバック使用時だけ表示します。専用モデルではSafe Geometry Fitは不要です。
+**Settings → Setup**に、使用中のHMDでまだ足りないものが一覧表示され、項目ごとにボタンが出ます。**Get**は配布元のページを開き、**Find**はインストール済みのSRanipalを探して設定に保存し、**Install**はVRCFTモジュールまたはまゆ学習用ツールを導入します。別のウィンドウでインストールしてSRanibroに戻ると一覧が再確認されるので、再起動は不要です。初回起動時はSRanipalも自動で探します。
+
+| HMD | ZIP以外に必要なもの |
+|---|---|
+| Pimax Crystal / Crystal Super（VR4） | SRanipal |
+| StarVR One | SRanipal |
+| Varjo（対応カメラ経路） | SRanipal |
+| PlayStation VR2 | SRanipal、PSVR2Toolkit、起動中のSteamVR。PlayStation VR2 Appだけでは動きません。 |
+| Pimax Dream Air / SE（XR5、ベータ） | XR5専用モデルなら不要。image transform経路ではSRanipal。 |
+
+SRanipalはSRanibroに同梱できません。Steamの**VIVE Console for SteamVR**に無料で含まれているので、利用権のあるものを使ってください。PSVR2ToolkitはSonyのSteamVRドライバーを置き換え、リリースはプレリリース版です。導入するかはご自身で判断してください。
+
+**SRanibroの実行にPythonとPyTorchは不要です。**自分のまゆモデルを学習する場合だけ必要で、Setupからデータフォルダーに導入できます。
+
+**Dream Air / SE（XR5）**の新規設定は、**Tracking & device → XR5 tracking → XR5 native model**が標準です。既存のSRanipal選択は保持するので、変更したい場合はここで切り替えてください。開閉とEyeWideに対応し、Squeezeは未対応です。従来の**SRanipal + image transform**も選べますが、そちらはSRanipalモデルが必要です。旧XR5 EyeWideの学習項目は、そのフォールバック使用時だけ表示します。専用モデルではSafe Geometry Fitは不要です。
 
 先にメーカー側の視線キャリブレーションを済ませてください。SRanibroのRecenterはまぶたの基準を合わせる操作で、メーカー側の視線キャリブレーションとは別です。
-
-PSVR2は、PSVR2Toolkitを導入してSteamVRを起動しておく必要があります。PlayStation VR2 Appだけをインストールした状態では、Toolkitの機能は利用できません。
 
 ## 2. ダウンロードと配置
 
@@ -60,7 +65,7 @@ exeは未署名のため、SmartScreenの警告が出る場合があります。
 %APPDATA%\VRCFaceTracking\CustomLibs\4d4b786f-e496-4df9-9421-dae811edff06\
 ```
 
-その中へ`SRanibro.dll`、`module.json`、`config.json`の3ファイルを入れます。ZIPをそのまま置くのではなく、中身をコピーしてください。
+その中へ`SRanibro.dll`、`module.json`、`config.json`の3ファイルを入れます。ZIPをそのまま置くのではなく、中身をコピーしてください。**Settings → Setup**の*VRCFT module*にある**Install**を押すと、この作業を自動で行います。更新時は先にVRCFTを閉じてください。
 
 SRanibroを起動してからVRCFTを起動し、Eye Moduleに`SRanibro`が表示されることを確認します。同梱モジュールは目用の枠を使うため、Vive Facial Trackerなど別の顔トラッカーと併用できます。
 

@@ -11,20 +11,25 @@ You do not need a long calibration sequence to get started. Wear the headset nor
 ## 1. Before you start
 
 - Windows 10 or 11 x64.
-- A supported headset and its normal vendor software:
-  - Pimax Crystal / Crystal Super (VR4)
-  - StarVR One
-  - Varjo, through a supported camera path
-  - PlayStation VR2 through PSVR2Toolkit
-  - Pimax Dream Air / SE (XR5, beta)
-- A SRanipal installation and EyePrediction model you are entitled to use, unless using the bundled XR5 native model.
-- VRCFaceTracking and a compatible avatar for VRChat output.
+- A supported headset with its normal vendor software, and VRCFaceTracking with a compatible avatar for VRChat output.
 
-**Dream Air / SE (XR5):** new settings default to **XR5 native model** under **Tracking & device → XR5 tracking**. Existing SRanipal selections are kept; switch here if needed. The native model provides openness and EyeWide; Squeeze is not supported. No Python is needed. The older **SRanipal + image transform** path remains an option and requires SRanipal weights. Its separate XR5 EyeWide fitter is only available with that fallback. Safe Geometry Fit is not needed for the native model.
+**Settings → Setup** lists what your headset still needs, with one button per missing item: **Get** opens the vendor's page, **Find** searches for an installed SRanipal and saves it to your settings, and **Install** sets up the VRCFT module or the eyebrow training tools. The list checks again when you switch back to SRanibro, so you do not need to restart after installing something. On first launch SRanibro also looks for SRanipal on its own.
+
+| Headset | Needs, besides the ZIP |
+|---|---|
+| Pimax Crystal / Crystal Super (VR4) | SRanipal |
+| StarVR One | SRanipal |
+| Varjo, through a supported camera path | SRanipal |
+| PlayStation VR2 | SRanipal, plus PSVR2Toolkit and a running SteamVR session. The PlayStation VR2 App alone is not enough. |
+| Pimax Dream Air / SE (XR5, beta) | Nothing with the XR5 native model. SRanipal for the image-transform path. |
+
+SRanibro cannot include SRanipal. It comes free with **VIVE Console for SteamVR** on Steam; use a copy you are entitled to. PSVR2Toolkit replaces Sony's SteamVR driver and its releases are pre-releases, so installing it is your call.
+
+**Python and PyTorch are not needed to run SRanibro.** They are only for training your own eyebrow model, and Setup can install them into the data folder.
+
+**Dream Air / SE (XR5):** new settings default to **XR5 native model** under **Tracking & device → XR5 tracking**. Existing SRanipal selections are kept; switch here if needed. The native model provides openness and EyeWide; Squeeze is not supported. The older **SRanipal + image transform** path remains an option and requires SRanipal weights. Its separate XR5 EyeWide fitter is only available with that fallback. Safe Geometry Fit is not needed for the native model.
 
 Complete the headset vendor's gaze calibration first. SRanibro's Recenter sets an eyelid reference; it is not the same as calibrating gaze in the vendor software.
-
-PSVR2 requires PSVR2Toolkit and a running SteamVR session. Installing the PlayStation VR2 App alone does not install the Toolkit functionality.
 
 ## 2. Download and extract
 
@@ -57,7 +62,7 @@ All settings, calibrations, eyebrow and EyeWide training data, trained models, r
 - **Old portable installs.** If an EXE still has `sranibro*.toml` beside it, its settings and data folders are copied into the data folder the first time it starts (only if that folder is writable). Nothing already in the data folder is overwritten, and nothing is deleted. Afterwards the old tomls are renamed to `*.imported`. If something already in the data folder was kept, the log line says how many; the old file is still there as `*.imported`. If some files fail to copy, the old tomls are not renamed and the import is retried on every launch; the log line names the first error. If one of the settings tomls itself cannot be copied, SRanibro shows the error and does not start, so that it cannot create default settings in its place; fix the cause and start it again.
 - **Absolute model paths** in imported settings keep pointing at the old folder. Once it is gone, the eyebrow and EyeWide models fall back to their copies in the data folder. SRanipal, Python and `vr_eyebrow` paths do not fall back and are not copied: before deleting the old folder, move `SRanipal\` and `vr_eyebrow\` into the data folder and clear those fields in Settings.
 - **SRanipal weights.** Put the licensed `SRanipal` folder into the data folder (`<data folder>\SRanipal\model\...`). With the SRanipal path blank in Settings, it is found automatically.
-- **Eyebrow training tools.** Put the `vr_eyebrow` project into the data folder (`<data folder>\vr_eyebrow\train.py`) and create its Python environment there: `python -m venv .venv`, then `.venv\Scripts\pip install torch ...` (`.venv/bin/pip` on Linux). With the Training tools fields blank, Train & bake finds both. Create the venv in place; a venv copied from elsewhere does not work.
+- **Eyebrow training tools.** Put the `vr_eyebrow` project into the data folder (`<data folder>\vr_eyebrow\train.py`) and create its Python environment there: `python -m venv .venv`, then `.venv\Scripts\pip install torch ...` (`.venv/bin/pip` on Linux). With the Training tools fields blank, Train & bake finds both. Create the venv in place; a venv copied from elsewhere does not work. Or, once `train.py` is there, press **Install** next to *Eyebrow training tools* in **Settings → Setup**: it downloads uv, Python 3.12 and CPU PyTorch (about 140 MB on Windows, 200+ MB on Linux) and builds the `.venv` for you.
 
 ## 3. Install the VRCFaceTracking module
 
@@ -67,7 +72,7 @@ Extract `SRanibro-VRCFT-module.zip` and create this folder:
 %APPDATA%\VRCFaceTracking\CustomLibs\4d4b786f-e496-4df9-9421-dae811edff06\
 ```
 
-Copy `SRanibro.dll`, `module.json` and `config.json` into it. Copy the contents, not the unopened ZIP.
+Copy `SRanibro.dll`, `module.json` and `config.json` into it. Copy the contents, not the unopened ZIP. Or press **Install** next to *VRCFT module* in **Settings → Setup**, which does this for you; close VRCFT first when updating.
 
 Start SRanibro, then start VRCFT. Its Eye Module should report `SRanibro`. The bundled module uses the eye-provider slot, leaving a separate facial tracker such as Vive Facial Tracker available.
 

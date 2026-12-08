@@ -914,7 +914,22 @@ pub struct AssetStatus {
     pub present: bool,
     pub required: bool,
     pub gates: String,
+    pub fix: AssetFix,
 }
+
+/// What the Setup card offers for a missing item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssetFix {
+    None,
+    OpenUrl(&'static str),
+    InstallVrcftModule,
+    InstallTrainingEnv,
+    /// Search for an installed SRanipal; the card also links `VIVE_CONSOLE_URL`.
+    FindSranipal,
+}
+
+pub const VIVE_CONSOLE_URL: &str = "https://store.steampowered.com/app/1635730/";
+pub const PSVR2_TOOLKIT_URL: &str = "https://github.com/BnuuySolutions/PSVR2Toolkit/releases";
 
 impl Config {
     pub fn wearing_memory_enabled_for(&self, device: &str) -> bool {
@@ -1417,30 +1432,79 @@ impl Config {
 
     pub fn check_assets(&self) -> Vec<AssetStatus> {
         let exists = |p: &Option<PathBuf>| p.as_ref().map(|p| p.is_file()).unwrap_or(false);
-        #[cfg(all(target_os = "linux", feature = "xr5-only", feature = "external-eyelid-model"))]
-        if matches!(canonical_device_key(&self.hmd.device).as_str(), "auto" | "pimax_xr5") {
-            if !self.ui.inference_enabled { return Vec::new(); }
-            if self.xr5_research.enabled && self.xr5_research.avatar {
+        let device = canonical_device_key(&self.hmd.device);
+        let xr5 = device == "pimax_xr5" || (XR5_ONLY_BUILD && device == "auto");
+        #[cfg(feature = "external-eyelid-model")]
+        let xr5_native = xr5 && self.xr5_research.enabled && self.xr5_research.avatar;
+        #[cfg(not(feature = "external-eyelid-model"))]
+        let xr5_native = false;
+        let mut out = Vec::new();
+
+        if xr5 && !self.ui.inference_enabled {
+            // Camera only: no eyelid model needed.
+        } else if xr5_native {
+            #[cfg(feature = "external-eyelid-model")]
+            {
                 let model = Some(crate::ml::external_eyelid::resolve(self.xr5_research.model_file()));
                 let runtime = crate::ml::external_eyelid::runtime_library_path().ok();
-                return vec![
-                    AssetStatus { label: "XR5 eyelid model", present: exists(&model), path: model, required: true, gates: "Restore the models folder from the XR5 Linux package.".into() },
-                    AssetStatus { label: "XR5 model runtime", present: exists(&runtime), path: runtime, required: true, gates: "Restore the model-runtime folder from the XR5 Linux package.".into() },
-                ];
+                out.push(AssetStatus { label: "XR5 eyelid model", present: exists(&model), path: model, required: true, gates: "Restore the models folder from the SRanibro ZIP.".into(), fix: AssetFix::None });
+                out.push(AssetStatus { label: "XR5 model runtime", present: exists(&runtime), path: runtime, required: true, gates: "Restore the model-runtime folder from the SRanibro ZIP.".into(), fix: AssetFix::None });
             }
+        } else {
+            let ml = self.ml_params_path();
+            out.push(AssetStatus {
+                label: "SRanipal ML weights (common)",
+                present: exists(&ml),
+                path: ml,
+                required: true,
+                gates: "Eyelid tracking needs it. Install VIVE Console for SteamVR (free on Steam), \
+                        then Find; or put the SRanipal folder in the data folder."
+                    .into(),
+                fix: AssetFix::FindSranipal,
+            });
         }
 
-        let ml = self.ml_params_path();
+        #[cfg(any(windows, target_os = "linux"))]
+        if PSVR2_ONLY_BUILD || device == "psvr2" {
+            let capi = crate::device::psvr2_capi::find();
+            out.push(AssetStatus {
+                label: "PSVR2Toolkit CAPI",
+                present: capi.is_some(),
+                path: capi,
+                required: true,
+                gates: "PSVR2 eye tracking needs it. PSVR2Toolkit replaces Sony's SteamVR driver \
+                        and is pre-release."
+                    .into(),
+                fix: AssetFix::OpenUrl(PSVR2_TOOLKIT_URL),
+            });
+        }
 
-        vec![AssetStatus {
-            label: "SRanipal ML weights (common)",
-            present: exists(&ml),
-            path: ml,
-            required: true,
-            gates: "eyelid openness/wide/squeeze (core). Set [assets].ml_model (direct \
-                        weights file) or [assets].sranipal_dir."
-                .into(),
-        }]
+        #[cfg(windows)]
+        {
+            let module = crate::setup_install::vrcft_module_dir().map(|d| d.join("SRanibro.dll"));
+            out.push(AssetStatus {
+                label: "VRCFT module",
+                present: exists(&module),
+                path: module,
+                required: false,
+                gates: "Sends tracking to VRChat through VRCFaceTracking.".into(),
+                fix: AssetFix::InstallVrcftModule,
+            });
+        }
+
+        // Only offered with vr_eyebrow present: it is what the environment is for.
+        if let Some(veb) = self.vr_eyebrow_dir_path().filter(|d| d.join("train.py").is_file()) {
+            let python = self.python_exe_path().or_else(|| venv_python_in(&veb));
+            out.push(AssetStatus {
+                label: "Eyebrow training tools",
+                present: exists(&python),
+                path: python,
+                required: false,
+                gates: "Python and PyTorch for Train & bake. Not needed to run SRanibro.".into(),
+                fix: AssetFix::InstallTrainingEnv,
+            });
+        }
+        out
     }
 
     pub fn missing_required(&self) -> Vec<AssetStatus> {
@@ -2344,8 +2408,69 @@ mod tests {
         config.hmd.device = "PlayStation-VR2".into();
         assert_eq!(canonical_device_key(&config.hmd.device), "psvr2");
         let missing = config.missing_required();
-        assert_eq!(missing.len(), 1, "only the eyelid model is required");
-        assert!(missing[0].label.contains("ML weights"));
+        assert!(missing.iter().any(|a| a.label.contains("ML weights")));
+        assert!(
+            missing.iter().all(|a| a.label.contains("ML weights") || a.label == "PSVR2Toolkit CAPI"),
+            "only the eyelid model and the Toolkit are required"
+        );
+    }
+
+    fn asset_labels(config: &Config) -> Vec<&'static str> {
+        config.check_assets().iter().map(|a| a.label).collect()
+    }
+
+    #[test]
+    #[cfg(not(feature = "psvr2-only"))]
+    fn setup_items_follow_the_headset() {
+        let mut config = Config::default();
+        config.hmd.device = "pimax_vr4".into();
+        let vr4 = asset_labels(&config);
+        assert!(vr4.contains(&"SRanipal ML weights (common)"), "{vr4:?}");
+        assert!(!vr4.contains(&"PSVR2Toolkit CAPI") && !vr4.contains(&"XR5 eyelid model"), "{vr4:?}");
+        let sranipal = config.check_assets().into_iter().find(|a| a.label.contains("SRanipal")).unwrap();
+        assert_eq!(sranipal.fix, AssetFix::FindSranipal);
+
+        config.hmd.device = "psvr2".into();
+        let psvr2 = config.check_assets();
+        let capi = psvr2.iter().find(|a| a.label == "PSVR2Toolkit CAPI").expect("psvr2 needs the CAPI");
+        assert!(capi.required);
+        assert_eq!(capi.fix, AssetFix::OpenUrl(PSVR2_TOOLKIT_URL));
+        assert!(psvr2.iter().any(|a| a.label.contains("SRanipal")));
+
+        assert_eq!(
+            config.check_assets().iter().any(|a| a.label == "VRCFT module" && !a.required),
+            cfg!(windows)
+        );
+    }
+
+    #[test]
+    #[cfg(all(feature = "external-eyelid-model", not(feature = "psvr2-only")))]
+    fn xr5_native_needs_its_model_not_sranipal() {
+        let mut config = Config::default();
+        config.hmd.device = "pimax_xr5".into();
+        config.ui.inference_enabled = true;
+        config.xr5_research.enabled = true;
+        config.xr5_research.avatar = true;
+        let native = asset_labels(&config);
+        assert!(native.contains(&"XR5 eyelid model") && native.contains(&"XR5 model runtime"), "{native:?}");
+        assert!(!native.iter().any(|l| l.contains("SRanipal") || l.contains("PSVR2")), "{native:?}");
+
+        config.xr5_research.enabled = false;
+        let transform = asset_labels(&config);
+        assert!(transform.contains(&"SRanipal ML weights (common)"), "{transform:?}");
+        assert!(!transform.contains(&"XR5 eyelid model"), "{transform:?}");
+    }
+
+    #[test]
+    fn training_tools_item_needs_vr_eyebrow() {
+        let veb = fresh_dir("setup_training");
+        let mut config = Config::default();
+        config.assets.vr_eyebrow_dir = Some(veb.to_string_lossy().into_owned());
+        assert!(!asset_labels(&config).contains(&"Eyebrow training tools"));
+        std::fs::write(veb.join("train.py"), b"").unwrap();
+        let item = config.check_assets().into_iter().find(|a| a.label == "Eyebrow training tools").unwrap();
+        assert!(!item.required && !item.present);
+        assert_eq!(item.fix, AssetFix::InstallTrainingEnv);
     }
 
     #[test]

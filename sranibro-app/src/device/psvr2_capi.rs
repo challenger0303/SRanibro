@@ -519,6 +519,11 @@ fn capi_install_hint() -> &'static str {
     }
 }
 
+/// First PSVR2Toolkit CAPI file on disk, from the same search `load` uses.
+pub fn find() -> Option<PathBuf> {
+    capi_candidates().into_iter().find(|path| path.is_file())
+}
+
 fn capi_candidates() -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
