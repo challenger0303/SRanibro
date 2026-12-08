@@ -53,6 +53,16 @@ fn main() {
     }
 
     install_diagnostics();
+    // CLI captures stop the Tobii runtime too; the GUI's App::drop already gave it back, so this is then a no-op.
+    struct GiveTrackerBack;
+    impl Drop for GiveTrackerBack {
+        fn drop(&mut self) {
+            if Config::load(&sranibro_rs::config::config_path()).0.hmd.return_tracker_to_pimax {
+                sranibro_rs::platform::return_to_pimax();
+            }
+        }
+    }
+    let _give_back = GiveTrackerBack;
     match std::env::args().nth(1).as_deref() {
         #[cfg(all(target_os = "linux", feature = "xr5-only"))]
         Some("xr5-check") => {

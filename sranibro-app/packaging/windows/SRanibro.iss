@@ -36,8 +36,8 @@ WizardStyle=modern
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "{#SrcDir}\*"; DestDir: "{app}"; Excludes: "\vrcft,\SRanibro-VRCFT-module.zip,\sranibro*.toml"; Flags: ignoreversion recursesubdirs createallsubdirs
-; shortcut: {userappdata} is the elevating account's profile; wrong when a standard user enters another admin's password; move to a per-user first-run copy if that case appears.
+Source: "{#SrcDir}\*"; DestDir: "{app}"; Excludes: "\vrcft,\sranibro*.toml"; Flags: ignoreversion recursesubdirs createallsubdirs
+; shortcut: {userappdata} is the elevating account's profile; wrong when a standard user enters another admin's password; that user can install {app}\SRanibro-VRCFT-module.zip by hand (USER_GUIDE); move to a per-user first-run copy if that case appears.
 Source: "{#SrcDir}\vrcft\*"; DestDir: "{userappdata}\VRCFaceTracking\CustomLibs\4d4b786f-e496-4df9-9421-dae811edff06"; Flags: ignoreversion
 
 [Icons]
