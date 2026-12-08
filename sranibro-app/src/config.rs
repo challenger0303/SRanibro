@@ -1691,7 +1691,7 @@ fn import_portable_data_from(from: &Path, to: &Path) -> Option<(String, Option<S
         import_file(path, &to.join(name), &mut tally);
     }
     // Startup must stop on this: it would otherwise create defaults that the retry then keeps.
-    let settings_error = tally.first_error.clone();
+    let mut settings_error = tally.first_error.clone();
     for dir in IMPORT_DIRS {
         let src = from.join(dir);
         if std::fs::symlink_metadata(&src).is_ok_and(|m| m.is_dir()) {
@@ -1703,7 +1703,10 @@ fn import_portable_data_from(from: &Path, to: &Path) -> Option<(String, Option<S
         for (_, path) in &states {
             let mut marked = path.as_os_str().to_owned();
             marked.push(".imported");
-            let _ = std::fs::rename(path, PathBuf::from(marked));
+            // An unmarked toml would re-import deleted data next launch, so this stops startup too.
+            if let Err(e) = std::fs::rename(path, PathBuf::from(marked)) {
+                settings_error.get_or_insert(format!("{}: {e}", path.display()));
+            }
         }
     }
     let first_error = tally
@@ -2073,6 +2076,18 @@ mod tests {
         assert_eq!(settings_error, None);
         assert_eq!(std::fs::read(to.join("sranibro.toml")).unwrap(), b"cfg");
         assert!(from.join("sranibro.toml.imported").is_file());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn portable_import_stops_when_a_source_cannot_be_marked() {
+        let root = fresh_dir("portable_import_mark_fail");
+        let (from, to) = (root.join("old"), root.join("new"));
+        put(&from.join("sranibro.toml"), b"cfg");
+        put(&from.join("sranibro.toml.imported/blocker"), b"");
+        std::fs::create_dir_all(&to).unwrap();
+        let (_, settings_error) = import_portable_data_from(&from, &to).unwrap();
+        assert!(settings_error.is_some(), "an unmarked toml must not let startup continue");
         let _ = std::fs::remove_dir_all(root);
     }
 
