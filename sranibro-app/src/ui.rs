@@ -17562,6 +17562,8 @@ impl App {
             Err(e) => {
                 eprintln!("[ui] reload failed: {e}");
                 self.reload_msg = Some((format!("reload failed: {e}"), ERR));
+                // The settings changed even though tracking didn't start; Setup must show what they need.
+                self.setup_assets = self.setup_check();
             }
         }
     }
