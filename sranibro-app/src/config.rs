@@ -2225,20 +2225,12 @@ mod tests {
     }
 
     #[test]
-    fn vr_eyebrow_and_venv_python_found_in_data_folder() {
+    fn vr_eyebrow_found_in_data_folder() {
         let root = fresh_dir("vr_eyebrow");
         assert!(vr_eyebrow_dir_in(&root).is_none());
         let veb = root.join("vr_eyebrow");
         put(&veb.join("train.py"), b"");
-        assert_eq!(vr_eyebrow_dir_in(&root), Some(veb.clone()));
-        assert!(venv_python_in(&veb).is_none());
-        let py = if cfg!(windows) {
-            veb.join(".venv/Scripts/python.exe")
-        } else {
-            veb.join(".venv/bin/python")
-        };
-        put(&py, b"");
-        assert_eq!(venv_python_in(&veb), Some(py));
+        assert_eq!(vr_eyebrow_dir_in(&root), Some(veb));
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -2536,20 +2528,9 @@ mod tests {
         put(&py, b"");
         assert_eq!(config.python_exe_path(), Some(py));
         assert!(config.check_assets().iter().any(|a| a.label == "Eyebrow training tools" && a.present));
-    }
-
-    #[test]
-    fn interrupted_training_install_reads_missing() {
-        let veb = fresh_dir("setup_training_marker");
-        std::fs::write(veb.join("train.py"), b"").unwrap();
-        let mut config = Config::default();
-        config.assets.vr_eyebrow_dir = Some(veb.to_string_lossy().into_owned());
-        let py = if cfg!(windows) { veb.join(".venv/Scripts/python.exe") } else { veb.join(".venv/bin/python") };
-        put(&py, b"");
-        let present = |c: &Config| c.check_assets().iter().any(|a| a.label == "Eyebrow training tools" && a.present);
-        assert!(present(&config));
+        // An interrupted install reads missing.
         put(&veb.join(crate::setup_install::TRAINING_INSTALL_MARKER), b"");
-        assert!(!present(&config));
+        assert!(!config.check_assets().iter().any(|a| a.label == "Eyebrow training tools" && a.present));
     }
 
     #[test]
