@@ -3001,6 +3001,7 @@ impl eframe::App for App {
         self.poll_eyelid_reset();
         self.poll_reload();
         self.poll_sranipal_discovery();
+        self.poll_setup_install();
         self.recheck_setup_on_focus(ctx);
         if self.reload_job.is_some() {
             if ctx.input(|input| input.viewport().minimized.unwrap_or(false)) {
@@ -16543,13 +16544,24 @@ impl App {
         }
     }
 
-    fn setup_card(&mut self, ui: &mut egui::Ui, cw: f32) {
-        use crate::config::AssetFix;
+    /// Reports a finished Install training tools and saves where it put Python and vr_eyebrow.
+    fn poll_setup_install(&mut self) {
         if self.setup_training_job.is_some() && !self.trainer.is_running() {
             self.setup_training_job = None;
             self.setup_assets = self.setup_check();
             self.reload_msg = Some(match self.trainer.status() {
-                TrainStatus::Done { .. } => ("Training tools installed.".into(), OK),
+                TrainStatus::Done { brow_bin: python, .. } => {
+                    // Shown in Settings → Advanced → Training tools, like the brow model after training.
+                    let veb = python.ancestors().nth(3).map(|p| p.to_string_lossy().into_owned()); // <veb>/.venv/{Scripts,bin}/python
+                    self.edit.python_exe = python.to_string_lossy().into_owned();
+                    self.edit.vr_eyebrow_dir = veb.clone().unwrap_or_default();
+                    self.config.assets.python_exe = Some(self.edit.python_exe.clone());
+                    self.config.assets.vr_eyebrow_dir = veb;
+                    match self.config.save(&crate::config::config_path()) {
+                        Ok(()) => ("Training tools installed.".into(), OK),
+                        Err(e) => (format!("Training tools installed, but settings could not be saved: {e}"), ERR),
+                    }
+                }
                 TrainStatus::Failed { msg, log } => {
                     let detail = log.iter().rev().find(|l| l.trim_start().starts_with("error")).unwrap_or(&msg);
                     (format!("Installing training tools failed: {detail}\nFull log: Calibration → Full retrain."), ERR)
@@ -16557,6 +16569,10 @@ impl App {
                 _ => ("Installing training tools stopped.".into(), ERR),
             });
         }
+    }
+
+    fn setup_card(&mut self, ui: &mut egui::Ui, cw: f32) {
+        use crate::config::AssetFix;
         let searching = self.sranipal_discovery_job.is_some();
         let training = self.trainer.is_running();
         let mut clicked = None;
