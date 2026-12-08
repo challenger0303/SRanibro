@@ -10363,17 +10363,13 @@ impl App {
             ui.separator();
             ui.add_space(SP2);
             ui.label(h3("2. Fit from a generic base model"));
-            let base = self.edit.wide_model.trim();
-            let base_label = if base.is_empty() {
-                "base model: not set (set Wide model in Settings first)".to_string()
-            } else {
-                format!("base model: {base}")
+            let base = self.config.wide_model_path();
+            let base_label = match &base {
+                None => "base model: not set (set Wide model in Settings first)".to_string(),
+                Some(base) => format!("base model: {}", base.display()),
             };
             ui.label(num(&base_label));
-            let can_fit = session_count >= 2
-                && !base.is_empty()
-                && std::path::Path::new(base).is_file()
-                && !busy;
+            let can_fit = session_count >= 2 && base.as_ref().is_some_and(|b| b.is_file()) && !busy;
             if ui
                 .add_enabled(can_fit, egui::Button::new("Fit Wide in app (no Python)"))
                 .clicked()
@@ -10382,7 +10378,7 @@ impl App {
             }
             if session_count < 2 {
                 ui.label(label("Fit unlocks after two completed sessions."));
-            } else if base.is_empty() {
+            } else if base.is_none() {
                 ui.label(label("A generic XR5 Wide backbone is required; personal fitting cannot start from nothing."));
             }
             match &fit_status {
@@ -10472,7 +10468,7 @@ impl App {
             }
             self.wide_fit_applied = false;
             let result = self.wide_fitter.start(WideFitInputs {
-                backbone_bin: std::path::PathBuf::from(self.edit.wide_model.trim()),
+                backbone_bin: self.config.wide_model_path().unwrap_or_default(),
                 wide_data_dir: self.wide.root().to_path_buf(),
                 seed: 0x5759_4445,
             });
