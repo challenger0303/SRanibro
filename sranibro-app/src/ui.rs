@@ -16486,7 +16486,8 @@ impl App {
             None => true,
             Some(was) => focused && !was,
         };
-        if !gained || (!self.setup_assets.is_empty() && self.setup_assets.iter().all(|a| a.present)) {
+        // Also when all were present: a new vr_eyebrow/train.py adds an item.
+        if !gained {
             return;
         }
         self.setup_assets = self.setup_check();
