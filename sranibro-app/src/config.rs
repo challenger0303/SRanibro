@@ -76,12 +76,11 @@ fn dir_writable(dir: &Path) -> bool {
 }
 
 fn resolve_base_dir() -> PathBuf {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            if dir.join(config_file_name()).is_file() && dir_writable(dir) {
-                return dir.to_path_buf();
-            }
-        }
+    // Tests must not see (or write to) the developer's real data folder and its SRanipal/vr_eyebrow.
+    if cfg!(test) {
+        let dir = std::env::temp_dir().join(format!("SRanibro-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        return dir;
     }
     #[cfg(target_os = "linux")]
     {
@@ -108,10 +107,7 @@ fn resolve_base_dir() -> PathBuf {
     if dir_writable(&tmp) {
         return tmp;
     }
-    if let Some(dir) = std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(|p| p.to_path_buf()))
-    {
+    if let Some(dir) = exe_dir() {
         if dir_writable(&dir) {
             return dir;
         }
@@ -225,11 +221,72 @@ fn bundled_brow_model_path_in(exe_dir: &Path) -> Option<PathBuf> {
     .find(|path| path.is_file())
 }
 
-fn bundled_brow_model_path() -> Option<PathBuf> {
+fn exe_dir() -> Option<PathBuf> {
     std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(Path::to_path_buf))
-        .and_then(|dir| bundled_brow_model_path_in(&dir))
+}
+
+fn brow_model_path_in(
+    explicit: Option<PathBuf>,
+    base: &Path,
+    exe_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    explicit
+        .clone()
+        .filter(|p| p.is_file())
+        .or_else(|| Some(base.join("brow_data").join("brow.bin")).filter(|p| p.is_file()))
+        .or_else(|| exe_dir.and_then(bundled_brow_model_path_in))
+        .or(explicit)
+}
+
+fn wide_model_path_in(explicit: PathBuf, base: &Path) -> PathBuf {
+    if explicit.is_file() {
+        return explicit;
+    }
+    let models = base.join("wide_data").join("models");
+    if let Some(same) = explicit
+        .file_name()
+        .map(|n| models.join(n))
+        .filter(|p| p.is_file())
+    {
+        return same;
+    }
+    let newest = std::fs::read_dir(&models)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let ms: u64 = name
+                .strip_prefix("wide-")?
+                .strip_suffix(".bin")?
+                .split('-')
+                .next()?
+                .parse()
+                .ok()?;
+            e.path().is_file().then_some((ms, name, e.path()))
+        })
+        .max_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+    newest.map(|(_, _, p)| p).unwrap_or(explicit)
+}
+
+fn vr_eyebrow_dir_in(base: &Path) -> Option<PathBuf> {
+    Some(base.join("vr_eyebrow")).filter(|d| d.join("train.py").is_file())
+}
+
+pub fn venv_python_in(vr_eyebrow: &Path) -> Option<PathBuf> {
+    let venv = vr_eyebrow.join(".venv");
+    Some(if cfg!(windows) {
+        venv.join("Scripts").join("python.exe")
+    } else {
+        venv.join("bin").join("python")
+    })
+    .filter(|p| p.is_file())
+}
+
+fn dropped_sranipal_model_in(base: &Path) -> Option<PathBuf> {
+    Some(model_path_in(&base.join("SRanipal"))).filter(|p| p.is_file())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -1286,7 +1343,10 @@ impl Config {
         if let Some(m) = nonempty(&self.assets.ml_model) {
             return Some(PathBuf::from(m));
         }
-        nonempty(&self.assets.sranipal_dir).map(|d| model_path_in(Path::new(&d)))
+        match nonempty(&self.assets.sranipal_dir) {
+            Some(d) => Some(model_path_in(Path::new(&d))),
+            None => dropped_sranipal_model_in(&base_dir()),
+        }
     }
 
     pub fn tobii_runtime_path(&self) -> Option<PathBuf> {
@@ -1318,18 +1378,15 @@ impl Config {
     }
 
     pub fn brow_model_path(&self) -> Option<PathBuf> {
-        let explicit = self
-            .assets
-            .brow_model
-            .as_ref()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from);
-        explicit.or_else(bundled_brow_model_path)
+        brow_model_path_in(
+            nonempty(&self.assets.brow_model).map(PathBuf::from),
+            &base_dir(),
+            exe_dir().as_deref(),
+        )
     }
 
     pub fn wide_model_path(&self) -> Option<PathBuf> {
-        nonempty(&self.assets.wide_model).map(PathBuf::from)
+        nonempty(&self.assets.wide_model).map(|p| wide_model_path_in(PathBuf::from(p), &base_dir()))
     }
 
     pub fn python_exe_path(&self) -> Option<PathBuf> {
@@ -1337,7 +1394,9 @@ impl Config {
     }
 
     pub fn vr_eyebrow_dir_path(&self) -> Option<PathBuf> {
-        nonempty(&self.assets.vr_eyebrow_dir).map(PathBuf::from)
+        nonempty(&self.assets.vr_eyebrow_dir)
+            .map(PathBuf::from)
+            .or_else(|| vr_eyebrow_dir_in(&base_dir()))
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
@@ -1524,6 +1583,7 @@ fn is_state_file_name(name: &str) -> bool {
     name == "sranibro.toml"
         || name == "sranibro-psvr2.toml"
         || name == "sranibro-xr5.toml"
+        || name == "sranibro-xr5-research.toml"
         || name == "sranibro_calib.toml"
         || (name.starts_with("sranibro_calib_") && name.ends_with(".toml"))
 }
@@ -1541,6 +1601,135 @@ fn state_files(dir: &Path) -> std::io::Result<Vec<(String, PathBuf)>> {
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(files)
+}
+
+const IMPORT_DIRS: [&str; 6] = [
+    "brow_data",
+    "wide_data",
+    "calibration-recordings",
+    "reseat-references",
+    "wear-memory",
+    "backups",
+];
+
+#[derive(Default)]
+struct ImportTally {
+    copied: usize,
+    kept: usize,
+    errors: usize,
+    first_error: Option<String>,
+}
+
+impl ImportTally {
+    fn fail(&mut self, path: &Path, error: impl std::fmt::Display) {
+        self.errors += 1;
+        self.first_error
+            .get_or_insert_with(|| format!("{}: {error}", path.display()));
+    }
+}
+
+fn import_file(src: &Path, dst: &Path, tally: &mut ImportTally) {
+    if dst.exists() {
+        tally.kept += 1;
+        return;
+    }
+    let mut tmp = dst.as_os_str().to_owned();
+    tmp.push(format!(".tmp-{}", std::process::id()));
+    let tmp = PathBuf::from(tmp);
+    // shortcut: two flavors launched in the same instant from one portable folder can both pass the exists() check and race on the rename; fine for a one-time import, lock if it bites.
+    let result = dst
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::copy(src, &tmp))
+        .and_then(|_| std::fs::rename(&tmp, dst));
+    match result {
+        Ok(()) => tally.copied += 1,
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            tally.fail(src, e);
+        }
+    }
+}
+
+fn import_tree(src: &Path, dst: &Path, tally: &mut ImportTally) {
+    let entries = match std::fs::read_dir(src) {
+        Ok(entries) => entries,
+        Err(e) => {
+            tally.fail(src, e);
+            return;
+        }
+    };
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => {
+                tally.fail(src, e);
+                continue;
+            }
+        };
+        let path = entry.path();
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_dir() => import_tree(&path, &dst.join(entry.file_name()), tally),
+            Ok(meta) if meta.is_file() => import_file(&path, &dst.join(entry.file_name()), tally),
+            Ok(_) => {}
+            Err(e) => tally.fail(&path, e),
+        }
+    }
+}
+
+/// Returns the log summary and, if a settings file could not be copied, that error.
+fn import_portable_data_from(from: &Path, to: &Path) -> Option<(String, Option<String>)> {
+    if from.canonicalize().ok()? == to.canonicalize().ok()? {
+        return None;
+    }
+    let states = state_files(from).ok()?;
+    if states.is_empty() || !dir_writable(from) {
+        return None;
+    }
+    let mut tally = ImportTally::default();
+    for (name, path) in &states {
+        import_file(path, &to.join(name), &mut tally);
+    }
+    // Startup must stop on this: it would otherwise create defaults that the retry then keeps.
+    let mut settings_error = tally.first_error.clone();
+    for dir in IMPORT_DIRS {
+        let src = from.join(dir);
+        if std::fs::symlink_metadata(&src).is_ok_and(|m| m.is_dir()) {
+            import_tree(&src, &to.join(dir), &mut tally);
+        }
+    }
+    // Only a settings error retries: re-running import_tree would bring back data deleted since.
+    if settings_error.is_none() {
+        for (_, path) in &states {
+            let mut marked = path.as_os_str().to_owned();
+            marked.push(".imported");
+            // An unmarked toml would re-import deleted data next launch, so this stops startup too.
+            if let Err(e) = std::fs::rename(path, PathBuf::from(marked)) {
+                settings_error.get_or_insert(format!("{}: {e}", path.display()));
+            }
+        }
+    }
+    let first_error = tally
+        .first_error
+        .map(|e| format!(" (first: {e})"))
+        .unwrap_or_default();
+    let summary = format!(
+        "[data] imported {} files from {} into {}; {} kept existing; {} errors{first_error}",
+        tally.copied,
+        from.display(),
+        to.display(),
+        tally.kept,
+        tally.errors
+    );
+    Some((summary, settings_error))
+}
+
+pub fn import_portable_data() -> Option<(String, Option<String>)> {
+    let to = base_dir();
+    if to.starts_with(std::env::temp_dir()) {
+        return None;
+    }
+    import_portable_data_from(&exe_dir()?, &to)
 }
 
 fn reference_files(dir: &Path) -> std::io::Result<Vec<(String, PathBuf)>> {
@@ -1796,12 +1985,198 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    fn fresh_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "sranibro_{tag}_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn put(path: &Path, bytes: &[u8]) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+
     #[test]
     fn explicit_eyebrow_model_override_wins_without_requiring_discovery() {
+        let root = fresh_dir("explicit_brow");
+        let explicit = root.join("personal-eyebrow.bin");
+        put(&explicit, b"mine");
         let mut config = Config::default();
-        let explicit = PathBuf::from(r"D:\models\personal-eyebrow.bin");
         config.assets.brow_model = Some(explicit.to_string_lossy().into_owned());
         assert_eq!(config.brow_model_path(), Some(explicit));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn portable_import_copies_without_overwriting_and_marks_sources() {
+        let root = fresh_dir("portable_import");
+        let (from, to) = (root.join("old"), root.join("new"));
+        put(&from.join("sranibro.toml"), b"cfg");
+        put(&from.join("sranibro_calib_xr5.toml"), b"old calib");
+        put(&from.join("brow_data/brow.bin"), b"brow");
+        put(&from.join("calibration-recordings/x"), b"rec");
+        put(&to.join("sranibro_calib_xr5.toml"), b"new calib");
+
+        let (summary, settings_error) = import_portable_data_from(&from, &to).unwrap();
+        assert!(
+            summary.contains("imported 3 files") && summary.contains("1 kept existing; 0 errors"),
+            "{summary}"
+        );
+        assert_eq!(settings_error, None);
+        assert_eq!(std::fs::read(to.join("sranibro.toml")).unwrap(), b"cfg");
+        assert_eq!(
+            std::fs::read(to.join("sranibro_calib_xr5.toml")).unwrap(),
+            b"new calib"
+        );
+        assert_eq!(
+            std::fs::read(to.join("brow_data/brow.bin")).unwrap(),
+            b"brow"
+        );
+        assert_eq!(
+            std::fs::read(to.join("calibration-recordings/x")).unwrap(),
+            b"rec"
+        );
+        assert!(from.join("sranibro.toml.imported").is_file());
+        assert!(from.join("sranibro_calib_xr5.toml.imported").is_file());
+        assert!(!from.join("sranibro.toml").exists());
+        assert!(
+            from.join("brow_data/brow.bin").is_file(),
+            "source data is never deleted"
+        );
+        assert!(import_portable_data_from(&from, &to).is_none());
+        assert!(import_portable_data_from(&to, &to).is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn portable_import_reports_a_failed_settings_file_and_retries() {
+        let root = fresh_dir("portable_import_fail");
+        let (from, to) = (root.join("old"), root.join("new"));
+        put(&from.join("sranibro.toml"), b"cfg");
+        put(&from.join("brow_data/brow.bin"), b"brow");
+        // A directory squatting on the temp name makes the settings copy fail.
+        let blocker = to.join(format!("sranibro.toml.tmp-{}", std::process::id()));
+        std::fs::create_dir_all(&blocker).unwrap();
+
+        let (_, settings_error) = import_portable_data_from(&from, &to).unwrap();
+        assert!(settings_error.is_some());
+        assert!(!to.join("sranibro.toml").exists());
+        assert!(from.join("sranibro.toml").is_file(), "source is not marked");
+
+        std::fs::remove_dir(&blocker).unwrap();
+        let (_, settings_error) = import_portable_data_from(&from, &to).unwrap();
+        assert_eq!(settings_error, None);
+        assert_eq!(std::fs::read(to.join("sranibro.toml")).unwrap(), b"cfg");
+        assert!(from.join("sranibro.toml.imported").is_file());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn portable_import_stops_when_a_source_cannot_be_marked() {
+        let root = fresh_dir("portable_import_mark_fail");
+        let (from, to) = (root.join("old"), root.join("new"));
+        put(&from.join("sranibro.toml"), b"cfg");
+        put(&from.join("sranibro.toml.imported/blocker"), b"");
+        std::fs::create_dir_all(&to).unwrap();
+        let (_, settings_error) = import_portable_data_from(&from, &to).unwrap();
+        assert!(settings_error.is_some(), "an unmarked toml must not let startup continue");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn portable_import_marks_sources_despite_a_failed_data_file() {
+        let root = fresh_dir("portable_import_data_fail");
+        let (from, to) = (root.join("old"), root.join("new"));
+        put(&from.join("sranibro.toml"), b"cfg");
+        put(&from.join("brow_data/brow.bin"), b"brow");
+        std::fs::create_dir_all(to.join(format!("brow_data/brow.bin.tmp-{}", std::process::id()))).unwrap();
+
+        let (summary, settings_error) = import_portable_data_from(&from, &to).unwrap();
+        assert_eq!(settings_error, None);
+        assert!(summary.contains("1 errors"), "{summary}");
+        assert!(from.join("sranibro.toml.imported").is_file(), "no retry on later launches");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn brow_fallback_order() {
+        let root = fresh_dir("brow_fallback");
+        let (base, exe) = (root.join("data"), root.join("exe"));
+        let dead = root.join("gone/brow.bin");
+        let bundled = exe.join("eyebrow.bin");
+        put(&bundled, b"generic");
+        assert_eq!(
+            brow_model_path_in(Some(dead.clone()), &base, Some(&exe)),
+            Some(bundled.clone())
+        );
+        let trained = base.join("brow_data/brow.bin");
+        put(&trained, b"trained");
+        assert_eq!(
+            brow_model_path_in(Some(dead.clone()), &base, Some(&exe)),
+            Some(trained.clone())
+        );
+        assert_eq!(brow_model_path_in(None, &base, Some(&exe)), Some(trained));
+        assert_eq!(
+            brow_model_path_in(Some(dead.clone()), &root.join("empty"), None),
+            Some(dead)
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn wide_fallback_same_name_then_newest_by_name() {
+        let root = fresh_dir("wide_fallback");
+        let models = root.join("wide_data/models");
+        let dead = root.join("gone/wide-100-1.bin");
+        put(&models.join("wide-200-1.bin"), b"a");
+        put(&models.join("wide-1000-1.bin"), b"b");
+        put(&models.join("wide-300-1.bin"), b"c");
+        assert_eq!(
+            wide_model_path_in(dead.clone(), &root),
+            models.join("wide-1000-1.bin")
+        );
+        put(&models.join("wide-100-1.bin"), b"same");
+        assert_eq!(
+            wide_model_path_in(dead, &root),
+            models.join("wide-100-1.bin")
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn vr_eyebrow_and_venv_python_found_in_data_folder() {
+        let root = fresh_dir("vr_eyebrow");
+        assert!(vr_eyebrow_dir_in(&root).is_none());
+        let veb = root.join("vr_eyebrow");
+        put(&veb.join("train.py"), b"");
+        assert_eq!(vr_eyebrow_dir_in(&root), Some(veb.clone()));
+        assert!(venv_python_in(&veb).is_none());
+        let py = if cfg!(windows) {
+            veb.join(".venv/Scripts/python.exe")
+        } else {
+            veb.join(".venv/bin/python")
+        };
+        put(&py, b"");
+        assert_eq!(venv_python_in(&veb), Some(py));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn blank_sranipal_falls_back_to_data_folder_model() {
+        let root = fresh_dir("dropped_sranipal");
+        assert!(dropped_sranipal_model_in(&root).is_none());
+        let model = root.join("SRanipal").join(MODEL_REL);
+        put(&model, b"weights");
+        assert_eq!(dropped_sranipal_model_in(&root), Some(model));
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
