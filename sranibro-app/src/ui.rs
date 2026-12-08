@@ -16611,7 +16611,10 @@ impl App {
                 let ctx = ctx.clone();
                 std::thread::spawn(move || {
                     let opener = if cfg!(windows) { "explorer" } else { "xdg-open" };
-                    let opened = !crate::device::psvr2_capi::steam_library_roots().is_empty()
+                    // On Windows a leftover X:\SteamLibrary counts as a library, so require the client itself.
+                    let opened = crate::device::psvr2_capi::steam_library_roots()
+                        .iter()
+                        .any(|root| !cfg!(windows) || root.join("steam.exe").is_file())
                         && std::process::Command::new(opener).arg(url).status().is_ok_and(|s| s.success() || cfg!(windows));
                     if !opened {
                         ctx.open_url(egui::OpenUrl::new_tab(crate::config::VIVE_CONSOLE_URL));
