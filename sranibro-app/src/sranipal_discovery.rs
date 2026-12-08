@@ -82,6 +82,7 @@ pub(crate) fn steam_roots() -> Vec<PathBuf> {
             ".steam/steam",
             ".local/share/Steam",
             ".var/app/com.valvesoftware.Steam/.local/share/Steam",
+            "snap/steam/common/.local/share/Steam",
         ] {
             roots.push(home.join(relative));
         }
