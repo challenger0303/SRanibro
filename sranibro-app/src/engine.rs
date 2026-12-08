@@ -400,7 +400,7 @@ fn build_engine_once(
             .map(|p| p.is_file())
             .unwrap_or(false)
     {
-        crate::platform::ensure_capture_ready();
+        crate::platform::ensure_capture_ready()?;
     }
 
     let (mut sinks, be_status): (Vec<Box<dyn OutputSink>>, Option<Arc<BrokenEyeStatus>>) =
@@ -528,7 +528,10 @@ pub fn build_recovery_engine(cfg: &Config, error: impl Into<String>) -> std::io:
         },
         status: status.clone(),
     });
-    let (map, init) = pipeline_start_settings(cfg, &device_key);
+    // why: a model worker here outlives the placeholder and blocks the next engine's XR5 worker.
+    let mut cfg_no_models = cfg.clone();
+    cfg_no_models.ui.inference_enabled = false;
+    let (map, init) = pipeline_start_settings(&cfg_no_models, &device_key);
     let pipeline = Pipeline::run(
         adapter,
         None,
@@ -618,6 +621,13 @@ mod tests {
                 assert_eq!(xr5.xr5_research.unwrap().gpu, selected != Cpu);
             }
         }
+    }
+
+    #[test]
+    fn recovery_engine_never_loads_models() {
+        let mut c=Config::default();c.ui.inference_enabled=true;c.hmd.device="pimax_xr5".into();
+        let engine=build_recovery_engine(&c,"test").unwrap();
+        assert!(!engine.pipeline.inference_enabled);
     }
 
     #[test]

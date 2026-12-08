@@ -433,28 +433,6 @@ fn renderer_gpu_context(
     None
 }
 
-pub fn run_ui(
-    pipeline: Pipeline,
-    be_status: Option<Arc<BrokenEyeStatus>>,
-    startup_notice: Option<String>,
-) -> eframe::Result<()> {
-    eframe::run_native(
-        APP_WINDOW_TITLE,
-        native_options(),
-        Box::new(move |cc| {
-            crate::theme::apply(&cc.egui_ctx);
-            install_native_caption_drag(cc);
-            let gpu_context = renderer_gpu_context(cc);
-            Ok(Box::new(App::new(
-                pipeline,
-                be_status,
-                startup_notice,
-                gpu_context,
-            )))
-        }),
-    )
-}
-
 #[cfg(any(windows, target_os = "linux"))]
 pub fn run_ui_from_config(config: Config) -> eframe::Result<()> {
     eframe::run_native(
@@ -464,19 +442,10 @@ pub fn run_ui_from_config(config: Config) -> eframe::Result<()> {
             crate::theme::apply(&cc.egui_ctx);
             install_native_caption_drag(cc);
             let gpu_context = renderer_gpu_context(cc);
-            let engine = match crate::engine::build_engine_with_gpu(&config, gpu_context.clone()) {
-                Ok(engine) => engine,
-                Err(error) => {
-                    eprintln!("engine start failed: {error}");
-                    crate::engine::build_recovery_engine(&config, error.to_string())?
-                }
-            };
-            Ok(Box::new(App::new(
-                engine.pipeline,
-                engine.be_status,
-                engine.startup_notice,
-                gpu_context,
-            )))
+            let placeholder = crate::engine::build_recovery_engine(&config, "starting…")?;
+            let mut app = App::new(placeholder.pipeline, gpu_context);
+            app.spawn_engine_job(true);
+            Ok(Box::new(app))
         }),
     )
 }
@@ -2280,6 +2249,7 @@ struct App {
     edit: SettingsEdit,
     reload_msg: Option<(String, Color32)>,
     reload_job: Option<std::thread::JoinHandle<std::io::Result<crate::engine::Engine>>>,
+    startup_job: bool,
     reload_backdrop: Vec<egui::epaint::ClippedShape>,
     sranipal_discovery_job: Option<mpsc::Receiver<Option<crate::sranipal_discovery::Found>>>,
     page: Page,
@@ -2386,60 +2356,25 @@ struct App {
 impl App {
     fn new(
         pipeline: Pipeline,
-        be: Option<Arc<BrokenEyeStatus>>,
-        startup_notice: Option<String>,
         #[cfg(any(windows, target_os = "linux"))] gpu_context: Option<
             crate::ml::eyelid_model::EyelidGpuContext,
         >,
     ) -> Self {
         let tele = pipeline.tele.clone();
         let config_path = crate::config::config_path();
-        let (mut config, mut cfg_warn) = Config::load(&config_path);
-        if crate::config::canonical_device_key(&pipeline.device_key) == "pimax_xr5"
-            && !pipeline.uses_xr5_native_eyelids() {
-            let live_source = pipeline.selected_wide_source();
-            if config.hmd.wide_source != live_source {
-                let requested = config.hmd.wide_source;
-                config.hmd.wide_source = live_source;
-                let repair = format!(
-                    "XR5 EyeWide source '{}' was unavailable and was reset to '{}'; fit or install a Wide model before selecting Auto/Custom",
-                    requested.as_str(),
-                    live_source.as_str()
-                );
-                if let Err(error) = config.save(&config_path) {
-                    cfg_warn = Some(format!("{repair}; could not save repair: {error}"));
-                } else {
-                    cfg_warn = Some(repair);
-                }
-            }
-        }
+        let (config, cfg_warn) = Config::load(&config_path);
         let edit = SettingsEdit::from_cfg(&config);
         let reseat_context = reseat_reference_context(&config, &pipeline);
         let reseat_assist = WearingPositionAssist::load(reseat_context);
         let wear_memory = WearMemory::load(wear_memory_context(&config, &pipeline));
-        let recovery_mode = startup_notice
-            .as_deref()
-            .is_some_and(|message| message.starts_with("Eye tracker connection failed"));
-        let page = if recovery_mode {
-            Page::Settings
-        } else {
-            match std::env::args().nth(2).as_deref() {
-                Some("calibration") => Page::Calibration,
-                Some("brow") | Some("browcalib") => Page::Calibration,
-                Some("console") => Page::Console,
-                Some("settings") => Page::Settings,
-                _ => Page::Dashboard,
-            }
+        let page = match std::env::args().nth(2).as_deref() {
+            Some("calibration") => Page::Calibration,
+            Some("brow") | Some("browcalib") => Page::Calibration,
+            Some("console") => Page::Console,
+            Some("settings") => Page::Settings,
+            _ => Page::Dashboard,
         };
-        let reload_msg = match (startup_notice, cfg_warn) {
-            (Some(notice), Some(warning)) => Some((
-                format!("{notice}\nConfiguration note: {warning}"),
-                if recovery_mode { ERR } else { WARN },
-            )),
-            (Some(notice), None) => Some((notice, if recovery_mode { ERR } else { OK })),
-            (None, Some(warning)) => Some((warning, WARN)),
-            (None, None) => None,
-        };
+        let reload_msg = cfg_warn.map(|warning| (warning, WARN));
         let last_ui_frame_generations = tele.frame_generations();
         Self {
             pipeline,
@@ -2450,6 +2385,7 @@ impl App {
             edit,
             reload_msg,
             reload_job: None,
+            startup_job: false,
             reload_backdrop: Vec::new(),
             sranipal_discovery_job: None,
             page,
@@ -2534,7 +2470,7 @@ impl App {
             events: Vec::new(),
             sel_node: None,
             pipeline_open: false,
-            be,
+            be: None,
             fit_done: false,
             brow: BrowCalib::new(),
             brow_last_frames: [0; 2],
@@ -3195,13 +3131,24 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.add(egui::Spinner::new().color(ACCENT));
                         ui.label(
-                            egui::RichText::new("Reloading tracking…")
-                                .color(TEXT1)
-                                .strong(),
+                            egui::RichText::new(if self.startup_job {
+                                "Starting tracking…"
+                            } else {
+                                "Reloading tracking…"
+                            })
+                            .color(TEXT1)
+                            .strong(),
                         );
                     });
                     ui.add_space(SP2);
-                    ui.label(prose("Please wait while tracking reconnects."));
+                    let status = crate::platform::handoff_status();
+                    ui.label(prose(if !status.is_empty() {
+                        status
+                    } else if self.startup_job {
+                        "Please wait while tracking connects."
+                    } else {
+                        "Please wait while tracking reconnects."
+                    }));
                 });
             });
     }
@@ -16894,6 +16841,29 @@ impl App {
     }
 
     fn settings_advanced(&mut self, ui: &mut egui::Ui, cw: f32) {
+        #[cfg(windows)]
+        {
+            card().show(ui, |ui| {
+                ui.set_width(cw - 2.0 * CARD_PAD);
+                ui.label(h3("Pimax eye tracking"));
+                ui.add_space(SP2);
+                if ui
+                    .checkbox(
+                        &mut self.config.hmd.return_tracker_to_pimax,
+                        "Give the eye tracker back to Pimax when SRanibro closes",
+                    )
+                    .changed()
+                {
+                    if let Err(error) = self.config.save(&crate::config::config_path()) {
+                        self.reload_msg = Some((format!("save failed: {error}"), ERR));
+                    }
+                }
+                ui.label(label(
+                    "Pimax eye tracking (calibration, foveated rendering) only works while SRanibro is closed.",
+                ));
+            });
+            ui.add_space(SP3);
+        }
         card().show(ui, |ui| {
             ui.set_width(cw - 2.0 * CARD_PAD);
             ui.label(h3("Eye mapping"));
@@ -17214,22 +17184,57 @@ impl App {
             return;
         }
 
+        self.reload_msg = Some(("Reloading tracking…".into(), TEXT2));
+        self.spawn_engine_job(false);
+    }
+
+    fn spawn_engine_job(&mut self, startup: bool) {
         let shutdown = self.pipeline.take_shutdown();
         let config = self.config.clone();
         #[cfg(any(windows, target_os = "linux"))]
         let gpu = self.gpu_context.clone();
-        self.reload_msg = Some(("Reloading tracking…".into(), TEXT2));
+        self.startup_job = startup;
         self.reload_job = Some(std::thread::spawn(move || {
             shutdown();
             #[cfg(any(windows, target_os = "linux"))]
             {
-                crate::engine::build_engine_with_gpu(&config, gpu)
+                crate::engine::build_engine_with_gpu(&config, gpu).or_else(|error| {
+                    if !startup {
+                        return Err(error);
+                    }
+                    eprintln!("engine start failed: {error}");
+                    crate::engine::build_recovery_engine(&config, error.to_string())
+                })
             }
             #[cfg(not(any(windows, target_os = "linux")))]
             {
                 crate::engine::build_engine(&config)
             }
         }));
+    }
+
+    fn repair_xr5_wide_source(&mut self) -> Option<String> {
+        if crate::config::canonical_device_key(&self.pipeline.device_key) != "pimax_xr5"
+            || self.pipeline.uses_xr5_native_eyelids()
+        {
+            return None;
+        }
+        let live_source = self.pipeline.selected_wide_source();
+        let requested = self.config.hmd.wide_source;
+        if requested == live_source {
+            return None;
+        }
+        self.config.hmd.wide_source = live_source;
+        self.edit.wide_source = live_source;
+        let repair = format!(
+            "XR5 EyeWide source '{}' was unavailable and was reset to '{}'; fit or install a Wide model before selecting Auto/Custom",
+            requested.as_str(),
+            live_source.as_str()
+        );
+        Some(match self.config.save(&crate::config::config_path()) {
+            Err(error) => format!("{repair}; could not save repair: {error}"),
+            Ok(()) => repair,
+        })
     }
 
     fn poll_reload(&mut self) {
@@ -17246,8 +17251,13 @@ impl App {
             ))
         });
         self.reload_backdrop.clear();
+        let startup = std::mem::take(&mut self.startup_job);
         match rebuilt {
             Ok(eng) => {
+                if startup {
+                    self.config = Config::load(&crate::config::config_path()).0;
+                    self.edit = SettingsEdit::from_cfg(&self.config);
+                }
                 if let Some(direct) = eng.starvr_direct_mode {
                     self.config.hmd.starvr_direct = direct;
                 }
@@ -17270,8 +17280,35 @@ impl App {
                 self.last_eye_texture_generation = [0; 2];
                 self.last = [0; 5];
                 self.last_t = Instant::now();
-                self.events.push((now_hms(), "Assets reloaded".into(), OK));
-                self.reload_msg = Some((startup_notice.unwrap_or_else(|| "reloaded ✓".into()), OK));
+                if startup {
+                    self.reseat_assist = WearingPositionAssist::load(reseat_reference_context(
+                        &self.config,
+                        &self.pipeline,
+                    ));
+                    let recovery = startup_notice.as_deref().is_some_and(|message| {
+                        message.starts_with("Eye tracker connection failed")
+                    });
+                    let load_note = self.reload_msg.take().map(|(message, _)| message);
+                    let config_note = if recovery {
+                        self.page = Page::Settings;
+                        load_note
+                    } else {
+                        self.repair_xr5_wide_source().or(load_note)
+                    };
+                    self.reload_msg = match (startup_notice, config_note) {
+                        (Some(notice), Some(warning)) => Some((
+                            format!("{notice}\nConfiguration note: {warning}"),
+                            if recovery { ERR } else { WARN },
+                        )),
+                        (Some(notice), None) => Some((notice, if recovery { ERR } else { OK })),
+                        (None, Some(warning)) => Some((warning, WARN)),
+                        (None, None) => None,
+                    };
+                } else {
+                    self.events.push((now_hms(), "Assets reloaded".into(), OK));
+                    self.reload_msg =
+                        Some((startup_notice.unwrap_or_else(|| "reloaded ✓".into()), OK));
+                }
             }
             Err(e) => {
                 eprintln!("[ui] reload failed: {e}");

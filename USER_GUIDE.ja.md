@@ -38,6 +38,8 @@ PSVR2は、PSVR2Toolkitを導入してSteamVRを起動しておく必要があ�
 - `licenses/` — 依存ライブラリのライセンス表記
 - `README.txt` — 簡単な案内
 
+インストーラー **`SRanibro-<version>-Windows-Setup.exe`** を使うこともできます。ZIP版でexeと同じフォルダーに設定を置いていた場合は、先に`sranibro*.toml`を`%APPDATA%\SRanibro\`へコピーしてください。
+
 `eyebrow.bin`はexeと同じフォルダーに置いてください。個人用の眉モデルが選択済みなら、そちらが優先されます。
 
 更新時も`models`と`model-runtime`をexeと一緒に配置してください。XR5モデルの選択が空欄なら同梱モデルを使い、選択済みの個人ファイルはそのまま保持します。他のまぶた処理ではSRanipalモデルが別途必要です。指定方法は「最初の起動」を参照してください。

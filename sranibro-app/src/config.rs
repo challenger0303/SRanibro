@@ -652,6 +652,7 @@ pub struct Hmd {
     pub starvr_direct: bool,
     pub vr4_gaze_source: Vr4GazeSource,
     pub vr4_gaze_smoothing: bool,
+    pub return_tracker_to_pimax: bool,
 
     #[serde(default, skip_serializing)]
     pub swap_eyes: bool,
@@ -726,6 +727,7 @@ impl Default for Hmd {
             starvr_direct: false,
             vr4_gaze_source: Vr4GazeSource::default(),
             vr4_gaze_smoothing: true,
+            return_tracker_to_pimax: true,
             swap_eyes: false,
             flip_image: false,
             flip_gaze_x: false,
