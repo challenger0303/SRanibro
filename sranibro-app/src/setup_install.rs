@@ -33,8 +33,7 @@ pub fn vrcft_module_dir() -> Option<PathBuf> {
 }
 
 pub fn bundled_vrcft_zip() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    Some(exe.parent()?.join(VRCFT_MODULE_ZIP)).filter(|p| p.is_file())
+    crate::config::exe_dir().map(|d| d.join(VRCFT_MODULE_ZIP)).filter(|p| p.is_file())
 }
 
 /// Extracts the module ZIP's files straight into `dest`, replacing what is there.

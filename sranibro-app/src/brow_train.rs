@@ -147,9 +147,6 @@ impl BrowTrainer {
     }
 
     pub fn start(&mut self, inputs: TrainInputs) -> Result<(), String> {
-        if self.is_running() {
-            return Err("a training run is already in progress".into());
-        }
         validate_inputs(&inputs)?;
         let bake = resolve_bake_script().map_err(|e| format!("bake tool: {e}"))?;
         let plan = build_commands(&inputs, &bake.path);
@@ -285,7 +282,6 @@ fn run_all(
     plan: Vec<PlannedCmd>,
     _bake: BakeScript,
 ) -> Result<PathBuf, String> {
-    log.0.lock().unwrap().set_stage(Stage::Split);
     log.log("[split] labels.csv -> train.csv + val.csv");
     let (t, v) = crate::brow_calib::split_labels(&inputs.brow_data_dir)
         .map_err(|e| format!("split failed: {e}"))?;

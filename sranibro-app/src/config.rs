@@ -215,7 +215,7 @@ fn bundled_brow_model_path_in(exe_dir: &Path) -> Option<PathBuf> {
     .find(|path| path.is_file())
 }
 
-fn exe_dir() -> Option<PathBuf> {
+pub(crate) fn exe_dir() -> Option<PathBuf> {
     std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(Path::to_path_buf))
