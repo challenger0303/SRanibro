@@ -53,7 +53,7 @@ fn main() {
     }
 
     install_diagnostics();
-    // CLI captures stop the Tobii runtime too; the GUI's App::drop already gave it back, so this is then a no-op.
+    // Gives the tracker back after the GUI (App::drop has stopped the pipeline by then) and after CLI captures.
     struct GiveTrackerBack;
     impl Drop for GiveTrackerBack {
         fn drop(&mut self) {

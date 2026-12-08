@@ -2905,9 +2905,6 @@ impl Drop for App {
             }
         }
         self.pipeline.stop();
-        if self.config.hmd.return_tracker_to_pimax {
-            crate::platform::return_to_pimax();
-        }
         if let Some(worker) = self.gaze_residual_export_thread.take() {
             let _ = worker.join();
         }
