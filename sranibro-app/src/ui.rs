@@ -2382,7 +2382,8 @@ struct App {
     /// The running search was started by a focus change, not a click: no "not found" message.
     sranipal_quiet: bool,
     setup_confirm: Option<crate::config::AssetFix>,
-    setup_training_job: bool,
+    /// When Install training tools started; None when no install runs.
+    setup_training_job: Option<std::time::Instant>,
     fitter: BrowFitter,
     fit_applied: bool,
     wide: WideCalib,
@@ -2556,7 +2557,7 @@ impl App {
             sranipal_apply_found: false,
             sranipal_quiet: false,
             setup_confirm: None,
-            setup_training_job: false,
+            setup_training_job: None,
             fitter: BrowFitter::new(),
             fit_applied: false,
             wide: WideCalib::new(),
@@ -16251,7 +16252,7 @@ impl App {
                     match self.trainer.start(inputs) {
                         Ok(()) => {
                             self.train_applied = false;
-                            self.setup_training_job = false;
+                            self.setup_training_job = None;
                             self.events.push((
                                 now_hms(),
                                 "Eyebrow training started".into(),
@@ -16296,6 +16297,7 @@ impl App {
                 }
             });
 
+            self.setup_progress_ui(ui);
             if !missing.is_empty() && !running {
                 ui.add_space(SP2);
                 ui.label(
@@ -16516,15 +16518,43 @@ impl App {
         }
     }
 
+    /// Spinner, current step and elapsed time while Install training tools runs.
+    fn setup_progress_ui(&self, ui: &mut egui::Ui) {
+        let (Some(started), TrainStatus::Running { log, .. }) = (self.setup_training_job, self.trainer.status()) else {
+            return;
+        };
+        let step = log.iter().rev().find_map(|l| l.strip_prefix("[setup] step ")).unwrap_or("starting");
+        let secs = started.elapsed().as_secs();
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+        ui.horizontal_wrapped(|ui| {
+            ui.spinner();
+            ui.label(
+                egui::RichText::new(format!(
+                    "Installing training tools: step {step} · {}:{:02} elapsed (usually 3–10 min)",
+                    secs / 60,
+                    secs % 60
+                ))
+                .size(11.0 * S)
+                .color(ACCENT),
+            );
+        });
+        if let Some(last) = log.last() {
+            ui.label(label(last));
+        }
+    }
+
     fn setup_card(&mut self, ui: &mut egui::Ui, cw: f32) {
         use crate::config::AssetFix;
-        if self.setup_training_job && !self.trainer.is_running() {
-            self.setup_training_job = false;
+        if self.setup_training_job.is_some() && !self.trainer.is_running() {
+            self.setup_training_job = None;
             self.setup_assets = self.setup_check();
-            self.reload_msg = Some(if matches!(self.trainer.status(), TrainStatus::Done { .. }) {
-                ("Training tools installed.".into(), OK)
-            } else {
-                ("Installing training tools failed; see the log under Full retrain on the Calibration page.".into(), ERR)
+            self.reload_msg = Some(match self.trainer.status() {
+                TrainStatus::Done { .. } => ("Training tools installed.".into(), OK),
+                TrainStatus::Failed { msg, log } => {
+                    let detail = log.iter().rev().find(|l| l.trim_start().starts_with("error")).unwrap_or(&msg);
+                    (format!("Installing training tools failed: {detail}\nFull log: Calibration → Full retrain."), ERR)
+                }
+                _ => ("Installing training tools stopped.".into(), ERR),
             });
         }
         let searching = self.sranipal_discovery_job.is_some();
@@ -16601,12 +16631,7 @@ impl App {
                     }
                 });
             }
-            if self.setup_training_job {
-                if let TrainStatus::Running { stage, log } = self.trainer.status() {
-                    let last = log.last().map(String::as_str).unwrap_or("");
-                    ui.label(label(&format!("{}: {last}", stage.label())));
-                }
-            }
+            self.setup_progress_ui(ui);
         });
         if let Some(fix) = clicked {
             self.run_setup_fix(ui.ctx(), fix);
@@ -16674,7 +16699,7 @@ impl App {
                     Ok(()) => {
                         // Done reports the venv's python, not a model: keep it from being hot-loaded.
                         self.train_applied = true;
-                        self.setup_training_job = true;
+                        self.setup_training_job = Some(std::time::Instant::now());
                         self.reload_msg = Some(("Installing training tools…".into(), ACCENT));
                     }
                     Err(e) => self.reload_msg = Some((format!("Could not start: {e}"), ERR)),

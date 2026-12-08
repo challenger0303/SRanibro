@@ -83,6 +83,20 @@ pub fn extract_source_zip(zip_path: &Path, dest: &Path) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", zip_path.display()))
 }
 
+/// Removes the symlinks and junctions directly in `dir`, never their targets.
+fn remove_links_in(dir: &Path) -> Result<(), String> {
+    for entry in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?.flatten() {
+        if entry.file_type().is_ok_and(|t| t.is_symlink()) {
+            let link = entry.path();
+            // Unix unlinks with remove_file; a Windows directory link needs remove_dir.
+            std::fs::remove_file(&link)
+                .or_else(|_| std::fs::remove_dir(&link))
+                .map_err(|e| format!("{}: {e}", link.display()))?;
+        }
+    }
+    Ok(())
+}
+
 fn verify_sha256(path: &Path, expected: &str) -> Result<(), String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let actual = format!("{:x}", Sha256::digest(&bytes));
@@ -133,6 +147,7 @@ pub fn install_training_env(log: &JobLog, data: &Path, vr_eyebrow: &Path) -> Res
     let marker = vr_eyebrow.join(TRAINING_INSTALL_MARKER);
     std::fs::write(&marker, b"").map_err(|e| format!("{}: {e}", marker.display()))?;
 
+    log.log("[setup] step 1/5: downloading uv");
     let url = format!("https://github.com/astral-sh/uv/releases/latest/download/{asset}");
     let archive = uv_dir.join(asset);
     let sha_file = uv_dir.join(format!("{asset}.sha256"));
@@ -150,6 +165,7 @@ pub fn install_training_env(log: &JobLog, data: &Path, vr_eyebrow: &Path) -> Res
 
     // Only the data-folder copy is ours to refresh; a project folder chosen in Settings is left alone.
     if vr_eyebrow == data.join("vr_eyebrow") {
+        log.log("[setup] step 2/5: downloading vr_eyebrow");
         let zip = tools.join("vr_eyebrow-main.zip");
         download(VR_EYEBROW_ZIP, &zip)?;
         extract_source_zip(&zip, vr_eyebrow)?;
@@ -160,13 +176,20 @@ pub fn install_training_env(log: &JobLog, data: &Path, vr_eyebrow: &Path) -> Res
     }
 
     let venv = vr_eyebrow.join(".venv");
+    log.log("[setup] step 3/5: installing Python 3.12");
     // Newest Python versions lag torch wheels; 3.12 is supported long-term.
+    log.run(&cmd(uv.clone(), &["python", "install", "3.12", "--no-bin", "--no-registry"]))?;
+    // uv's minor-version junction (cpython-3.12-…) would become the venv's home, and Windows 11
+    // refuses to follow a user-made junction from an elevated process (os error 448).
+    remove_links_in(&tools.join("python"))?;
+    log.log("[setup] step 4/5: creating the Python environment");
     log.run(&cmd(uv.clone(), &["venv", "--clear", "--managed-python", "--python", "3.12", &s(&venv)]))?;
     let python = crate::config::venv_python_in(vr_eyebrow)
         .ok_or_else(|| format!("uv venv did not create {}", venv.display()))?;
     let python_arg = s(&python);
     let mut args = vec!["pip", "install", "--python", &python_arg];
     args.extend(TRAINING_PACKAGES);
+    log.log("[setup] step 5/5: downloading PyTorch and packages (the longest step)");
     // --index (not --index-url): CPU torch comes from the PyTorch index, anything else from PyPI.
     args.extend(["--index", "https://download.pytorch.org/whl/cpu"]);
     log.run(&cmd(uv, &args))?;
@@ -251,6 +274,20 @@ mod tests {
         write_zip(&bad, &["vr_eyebrow-main/train.py", "vr_eyebrow-main/../../escape.txt"]);
         assert!(extract_source_zip(&bad, &dest).is_err());
         assert!(!dir.join("escape.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn python_links_are_removed_but_installs_kept() {
+        let dir = temp("links");
+        let real = dir.join("cpython-3.12.16-x");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::write(real.join("python"), b"py").unwrap();
+        std::os::unix::fs::symlink(&real, dir.join("cpython-3.12-x")).unwrap();
+        remove_links_in(&dir).unwrap();
+        assert!(!dir.join("cpython-3.12-x").exists());
+        assert!(real.join("python").is_file());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
