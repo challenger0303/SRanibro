@@ -10,9 +10,9 @@ pub const VRCFT_MODULE_ZIP: &str = "SRanibro-VRCFT-module.zip";
 /// In `vr_eyebrow` while Install runs: a venv that has python but not yet torch must read as missing.
 pub const TRAINING_INSTALL_MARKER: &str = ".sranibro-installing";
 pub const TRAINING_ENV_SIZE: &str = if cfg!(windows) {
-    "about 180 MB download, 650 MB installed"
+    "about 260 MB download, 1 GB on disk"
 } else {
-    "about 280 MB download, 1 GB installed"
+    "about 350 MB download, 1 GB on disk"
 };
 
 // Always the newest uv; its checksum comes from the same release.
