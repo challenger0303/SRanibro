@@ -98,7 +98,7 @@ mod win {
     const TAKING: &str = "Taking the eye tracker from Pimax's Tobii service…";
     const USER_ACCESS: u32 = SERVICE_STOP | SERVICE_START | SERVICE_QUERY_STATUS;
     const SETUP_ACCESS: u32 =
-        READ_CONTROL | WRITE_DAC | SERVICE_QUERY_CONFIG | SERVICE_CHANGE_CONFIG | SERVICE_START;
+        READ_CONTROL | WRITE_DAC | SERVICE_QUERY_CONFIG | SERVICE_CHANGE_CONFIG | SERVICE_START | SERVICE_QUERY_STATUS;
 
     static STATUS: Mutex<&'static str> = Mutex::new("");
     static STOPPED: Mutex<Vec<String>> = Mutex::new(Vec::new());
