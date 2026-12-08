@@ -2,7 +2,13 @@
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 #[cfg(windows)]
+use std::os::windows::process::CommandExt;
+#[cfg(windows)]
 use std::process::Command;
+
+/// Keeps the windowed release from flashing a console per lookup.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[cfg(test)]
 use crate::config::MODEL_REL;
@@ -119,6 +125,7 @@ fn direct_candidates() -> Vec<(PathBuf, &'static str)> {
     #[cfg(windows)]
     if let Ok(output) = Command::new(system_executable("where.exe"))
         .arg(RUNTIME_EXE)
+        .creation_flags(CREATE_NO_WINDOW)
         .output()
     {
         if output.status.success() {
@@ -232,6 +239,7 @@ fn uninstall_registry_candidates() -> Vec<PathBuf> {
         for key in KEYS {
             let Ok(output) = Command::new(system_executable("reg.exe"))
                 .args(["query", key, "/s"])
+                .creation_flags(CREATE_NO_WINDOW)
                 .output()
             else {
                 continue;
