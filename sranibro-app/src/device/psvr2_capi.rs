@@ -746,7 +746,7 @@ fn openvr_registered_paths() -> Vec<PathBuf> {
         .collect()
 }
 
-fn steam_library_roots() -> Vec<PathBuf> {
+pub(crate) fn steam_library_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
     let mut seen = HashSet::new();
 
@@ -828,6 +828,8 @@ fn linux_steam_roots(home: Option<&Path>, data: Option<&Path>) -> Vec<PathBuf> {
             ".steam/steam",
             ".steam/root",
             ".steam/debian-installation",
+            ".var/app/com.valvesoftware.Steam/.local/share/Steam",
+            "snap/steam/common/.local/share/Steam",
         ] {
             roots.push(home.join(relative));
         }

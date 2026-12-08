@@ -16605,29 +16605,19 @@ impl App {
             AssetFix::None => {}
             AssetFix::OpenUrl(url) if url.starts_with("http") => ctx.open_url(egui::OpenUrl::new_tab(url)),
             AssetFix::OpenUrl(url) => {
-                // A steam:// link without Steam only gets an OS error; the store page lets them get Steam.
-                let store = egui::OpenUrl::new_tab(crate::config::VIVE_CONSOLE_URL);
-                if !crate::sranipal_discovery::steam_roots().iter().any(|root| root.is_dir()) {
-                    ctx.open_url(store);
-                    return;
-                }
-                let opener = if cfg!(windows) { "explorer" } else { "xdg-open" };
-                match std::process::Command::new(opener).arg(url).spawn() {
-                    Ok(mut child) => {
-                        // xdg-open exits non-zero when nothing handles steam://; explorer always exits 1.
-                        let ctx = ctx.clone();
-                        std::thread::spawn(move || {
-                            if child.wait().is_ok_and(|s| !s.success()) && !cfg!(windows) {
-                                ctx.open_url(store);
-                                ctx.request_repaint();
-                            }
-                        });
+                // Without Steam a steam:// link only gets an OS error, so open the store page instead.
+                // xdg-open exits non-zero when nothing handles steam://; explorer always exits 1.
+                // A thread, since the Steam lookup probes every drive letter on Windows.
+                let ctx = ctx.clone();
+                std::thread::spawn(move || {
+                    let opener = if cfg!(windows) { "explorer" } else { "xdg-open" };
+                    let opened = !crate::device::psvr2_capi::steam_library_roots().is_empty()
+                        && std::process::Command::new(opener).arg(url).status().is_ok_and(|s| s.success() || cfg!(windows));
+                    if !opened {
+                        ctx.open_url(egui::OpenUrl::new_tab(crate::config::VIVE_CONSOLE_URL));
+                        ctx.request_repaint();
                     }
-                    Err(e) => {
-                        self.reload_msg = Some((format!("Could not open Steam ({e}); opened the store page instead."), ERR));
-                        ctx.open_url(store);
-                    }
-                }
+                });
             }
             AssetFix::FindSranipal => self.start_sranipal_discovery(ctx, true, false),
             AssetFix::InstallVrcftModule => {
