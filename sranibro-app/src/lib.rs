@@ -30,6 +30,7 @@ pub mod platform;
 pub mod recording_audio;
 pub mod raw_gaze_osc;
 pub mod reseat_assist;
+pub mod setup_install;
 pub mod sranipal_discovery;
 pub mod theme;
 pub mod ui;

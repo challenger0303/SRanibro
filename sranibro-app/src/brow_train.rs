@@ -13,6 +13,7 @@ pub enum Stage {
     Split,
     Train,
     Bake,
+    Setup,
 }
 
 impl Stage {
@@ -21,6 +22,7 @@ impl Stage {
             Stage::Split => "splitting labels",
             Stage::Train => "training (PyTorch)",
             Stage::Bake => "baking weights",
+            Stage::Setup => "installing training tools",
         }
     }
 }
@@ -93,6 +95,29 @@ pub struct PlannedCmd {
     pub args: Vec<String>,
     pub cwd: PathBuf,
     pub stage: Stage,
+    pub env: Vec<(String, String)>,
+}
+
+/// Log and stage handle for a job started with `BrowTrainer::start_job`.
+pub struct JobLog(Arc<Mutex<Shared>>);
+
+impl JobLog {
+    pub fn log(&self, line: impl Into<String>) {
+        push_shared(&self.0, line.into());
+    }
+
+    pub fn run(&self, cmd: &PlannedCmd) -> Result<(), String> {
+        {
+            let mut s = self.0.lock().unwrap();
+            s.set_stage(cmd.stage);
+            s.push_log(format!("[{}] {}", stage_tag(cmd.stage), render_cmdline(cmd)));
+        }
+        match run_streamed(cmd, &self.0) {
+            Ok(0) => Ok(()),
+            Ok(code) => Err(format!("{} exited with code {code}", cmd.stage.label())),
+            Err(e) => Err(format!("{}: {e}", cmd.stage.label())),
+        }
+    }
 }
 
 impl BrowTrainer {
@@ -122,19 +147,27 @@ impl BrowTrainer {
     }
 
     pub fn start(&mut self, inputs: TrainInputs) -> Result<(), String> {
-        if self.is_running() {
-            return Err("a training run is already in progress".into());
-        }
         validate_inputs(&inputs)?;
         let bake = resolve_bake_script().map_err(|e| format!("bake tool: {e}"))?;
         let plan = build_commands(&inputs, &bake.path);
+        self.start_job(Stage::Split, move |log| run_all(log, inputs, plan, bake))
+    }
 
+    /// Runs `job` on the trainer thread; its log and status show like a training run's.
+    pub fn start_job(
+        &mut self,
+        stage: Stage,
+        job: impl FnOnce(&JobLog) -> Result<PathBuf, String> + Send + 'static,
+    ) -> Result<(), String> {
+        if self.is_running() {
+            return Err("a training run is already in progress".into());
+        }
         {
             let mut s = self.shared.lock().unwrap();
             s.log.clear();
-            s.stage = Stage::Split;
+            s.stage = stage;
             s.status = Status::Running {
-                stage: Stage::Split,
+                stage,
                 log: Vec::new(),
             };
         }
@@ -143,10 +176,20 @@ impl BrowTrainer {
         }
 
         let shared = self.shared.clone();
-        let inputs2 = inputs.clone();
         let handle = std::thread::Builder::new()
             .name("brow-trainer".into())
-            .spawn(move || run_all(shared, inputs2, plan, bake))
+            .spawn(move || {
+                let log = JobLog(shared);
+                match job(&log) {
+                    Ok(brow_bin) => {
+                        let mut s = log.0.lock().unwrap();
+                        s.push_log(format!("[done] {}", brow_bin.display()));
+                        let log = s.log.clone();
+                        s.status = Status::Done { brow_bin, log };
+                    }
+                    Err(msg) => fail(&log.0, msg),
+                }
+            })
             .map_err(|e| format!("could not spawn trainer thread: {e}"))?;
         self.handle = Some(handle);
         Ok(())
@@ -215,6 +258,7 @@ pub fn build_commands(inputs: &TrainInputs, bake_script: &Path) -> Vec<PlannedCm
         ],
         cwd: inputs.vr_eyebrow_dir.clone(),
         stage: Stage::Train,
+        env: Vec::new(),
     };
     let bake = PlannedCmd {
         program: inputs.python_exe.clone(),
@@ -227,70 +271,29 @@ pub fn build_commands(inputs: &TrainInputs, bake_script: &Path) -> Vec<PlannedCm
         ],
         cwd: inputs.brow_data_dir.clone(),
         stage: Stage::Bake,
+        env: Vec::new(),
     };
     vec![train, bake]
 }
 
 fn run_all(
-    shared: Arc<Mutex<Shared>>,
+    log: &JobLog,
     inputs: TrainInputs,
     plan: Vec<PlannedCmd>,
     _bake: BakeScript,
-) {
-    {
-        let mut s = shared.lock().unwrap();
-        s.set_stage(Stage::Split);
-        s.push_log("[split] labels.csv -> train.csv + val.csv".into());
-    }
-    match crate::brow_calib::split_labels(&inputs.brow_data_dir) {
-        Ok((t, v)) => {
-            let mut s = shared.lock().unwrap();
-            s.push_log(format!("[split] wrote {} and {}", t.display(), v.display()));
-        }
-        Err(e) => {
-            fail(&shared, format!("split failed: {e}"));
-            return;
-        }
-    }
-
+) -> Result<PathBuf, String> {
+    log.log("[split] labels.csv -> train.csv + val.csv");
+    let (t, v) = crate::brow_calib::split_labels(&inputs.brow_data_dir)
+        .map_err(|e| format!("split failed: {e}"))?;
+    log.log(format!("[split] wrote {} and {}", t.display(), v.display()));
     for cmd in &plan {
-        {
-            let mut s = shared.lock().unwrap();
-            s.set_stage(cmd.stage);
-            s.push_log(format!(
-                "[{}] {}",
-                stage_tag(cmd.stage),
-                render_cmdline(cmd)
-            ));
-        }
-        match run_streamed(cmd, &shared) {
-            Ok(0) => {}
-            Ok(code) => {
-                fail(
-                    &shared,
-                    format!("{} exited with code {code}", cmd.stage.label()),
-                );
-                return;
-            }
-            Err(e) => {
-                fail(&shared, format!("{}: {e}", cmd.stage.label()));
-                return;
-            }
-        }
+        log.run(cmd)?;
     }
-
     let brow_bin = inputs.brow_data_dir.join("brow.bin");
     if !brow_bin.is_file() {
-        fail(
-            &shared,
-            format!("bake finished but {} was not written", brow_bin.display()),
-        );
-        return;
+        return Err(format!("bake finished but {} was not written", brow_bin.display()));
     }
-    let mut s = shared.lock().unwrap();
-    s.push_log(format!("[done] {}", brow_bin.display()));
-    let log = s.log.clone();
-    s.status = Status::Done { brow_bin, log };
+    Ok(brow_bin)
 }
 
 fn fail(shared: &Arc<Mutex<Shared>>, msg: String) {
@@ -305,6 +308,7 @@ fn stage_tag(stage: Stage) -> &'static str {
         Stage::Split => "split",
         Stage::Train => "train",
         Stage::Bake => "bake",
+        Stage::Setup => "setup",
     }
 }
 
@@ -334,6 +338,7 @@ fn run_streamed(cmd: &PlannedCmd, shared: &Arc<Mutex<Shared>>) -> std::io::Resul
         .args(&cmd.args)
         .current_dir(&cmd.cwd)
         .env("PYTHONUNBUFFERED", "1")
+        .envs(cmd.env.iter().map(|(k, v)| (k, v)))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW)
@@ -368,6 +373,7 @@ fn run_streamed(cmd: &PlannedCmd, shared: &Arc<Mutex<Shared>>) -> std::io::Resul
         .args(&cmd.args)
         .current_dir(&cmd.cwd)
         .env("PYTHONUNBUFFERED", "1")
+        .envs(cmd.env.iter().map(|(k, v)| (k, v)))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;

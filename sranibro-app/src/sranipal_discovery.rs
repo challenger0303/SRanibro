@@ -1,8 +1,13 @@
-
 use std::collections::{HashSet, VecDeque};
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 #[cfg(windows)]
 use std::process::Command;
+
+/// Keeps the windowed release from flashing a console per lookup.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[cfg(test)]
 use crate::config::MODEL_REL;
@@ -32,13 +37,13 @@ pub fn resolve(candidate: &Path) -> Option<PathBuf> {
 
 pub fn discover() -> Option<Found> {
     for (path, source) in direct_candidates() {
-        if let Some(root) = resolve(&path) {
+        if let Some(root) = resolve(&path).and_then(usable) {
             return Some(Found { root, source });
         }
     }
 
     for path in uninstall_registry_candidates() {
-        if let Some(root) = resolve(&path) {
+        if let Some(root) = resolve(&path).and_then(usable) {
             return Some(Found {
                 root,
                 source: "installed-program registry",
@@ -47,7 +52,9 @@ pub fn discover() -> Option<Found> {
     }
 
     for root in user_search_roots() {
-        if let Some(found) = bounded_find(&root, USER_SEARCH_MAX_DEPTH, USER_SEARCH_MAX_DIRS) {
+        if let Some(found) =
+            bounded_find(&root, USER_SEARCH_MAX_DEPTH, USER_SEARCH_MAX_DIRS, usable)
+        {
             return Some(Found {
                 root: found,
                 source: "limited user-folder search",
@@ -57,8 +64,17 @@ pub fn discover() -> Option<Found> {
     None
 }
 
+/// Keeps only a model whose weights match what EyeNet expects, so a different SRanipal
+/// version is skipped here instead of failing when tracking starts.
+/// shortcut: a rejected copy just stays missing with no message, add one if users hit it.
+fn usable(root: PathBuf) -> Option<PathBuf> {
+    let map =
+        crate::ml::tvm_params::parse_map(crate::config::model_path_in(&root).to_str()?).ok()?;
+    crate::ml::eye_net::EyeNet::new(map).ok().map(|_| root)
+}
+
 #[cfg(windows)]
-fn system_executable(name: &str) -> PathBuf {
+pub(crate) fn system_executable(name: &str) -> PathBuf {
     ["SystemRoot", "WINDIR"]
         .into_iter()
         .filter_map(std::env::var_os)
@@ -119,6 +135,7 @@ fn direct_candidates() -> Vec<(PathBuf, &'static str)> {
     #[cfg(windows)]
     if let Ok(output) = Command::new(system_executable("where.exe"))
         .arg(RUNTIME_EXE)
+        .creation_flags(CREATE_NO_WINDOW)
         .output()
     {
         if output.status.success() {
@@ -126,6 +143,14 @@ fn direct_candidates() -> Vec<(PathBuf, &'static str)> {
                 push(PathBuf::from(line.trim()), "PATH");
             }
         }
+    }
+    for library in crate::device::psvr2_capi::steam_library_roots() {
+        push(
+            ["steamapps", "common", "VIVEDriver", "App", "SRanipal"]
+                .iter()
+                .fold(library, |path, part| path.join(part)),
+            "Steam (VIVE Console)",
+        );
     }
     const RELATIVE_CANDIDATES: &[&str] = &[
         "SRanipal",
@@ -185,8 +210,14 @@ fn user_search_roots() -> Vec<PathBuf> {
         .collect()
 }
 
-fn bounded_find(root: &Path, max_depth: usize, max_dirs: usize) -> Option<PathBuf> {
-    if let Some(found) = resolve(root) {
+/// Returns the first install that `accept` keeps; a rejected copy does not end the search.
+fn bounded_find(
+    root: &Path,
+    max_depth: usize,
+    max_dirs: usize,
+    accept: impl Fn(PathBuf) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    if let Some(found) = resolve(root).and_then(&accept) {
         return Some(found);
     }
     let mut queue = VecDeque::from([(root.to_path_buf(), 0usize)]);
@@ -197,7 +228,7 @@ fn bounded_find(root: &Path, max_depth: usize, max_dirs: usize) -> Option<PathBu
         }
         visited += 1;
         if dir.join(RUNTIME_EXE).is_file() || crate::config::model_path_in(&dir).is_file() {
-            if let Some(found) = resolve(&dir) {
+            if let Some(found) = resolve(&dir).and_then(&accept) {
                 return Some(found);
             }
         }
@@ -232,6 +263,7 @@ fn uninstall_registry_candidates() -> Vec<PathBuf> {
         for key in KEYS {
             let Ok(output) = Command::new(system_executable("reg.exe"))
                 .args(["query", key, "/s"])
+                .creation_flags(CREATE_NO_WINDOW)
                 .output()
             else {
                 continue;
@@ -369,7 +401,27 @@ mod tests {
         std::fs::create_dir_all(root.join("model").join("EyePrediction")).unwrap();
         std::fs::write(root.join(RUNTIME_EXE), b"runtime").unwrap();
         std::fs::write(root.join(MODEL_REL), b"model").unwrap();
-        assert_eq!(bounded_find(&outer, 3, 32), Some(root));
+        assert_eq!(bounded_find(&outer, 3, 32, Some), Some(root));
         let _ = std::fs::remove_dir_all(outer);
+    }
+
+    #[test]
+    fn bounded_search_skips_a_rejected_shallower_install() {
+        let outer = fixture();
+        let deeper = outer.join("a").join("b").join("SRanipal");
+        std::fs::create_dir_all(deeper.join("model").join("EyePrediction")).unwrap();
+        std::fs::write(deeper.join(RUNTIME_EXE), b"runtime").unwrap();
+        std::fs::write(deeper.join(MODEL_REL), b"model").unwrap();
+        let accept = |root: PathBuf| (root != outer).then_some(root);
+        assert_eq!(bounded_find(&outer, 4, 64, accept), Some(deeper));
+        let _ = std::fs::remove_dir_all(outer);
+    }
+
+    #[test]
+    fn placeholder_model_is_not_usable() {
+        let root = fixture();
+        assert_eq!(resolve(&root), Some(root.clone()));
+        assert_eq!(usable(root.clone()), None);
+        let _ = std::fs::remove_dir_all(root);
     }
 }

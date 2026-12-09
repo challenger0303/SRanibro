@@ -11,20 +11,25 @@ You do not need a long calibration sequence to get started. Wear the headset nor
 ## 1. Before you start
 
 - Windows 10 or 11 x64.
-- A supported headset and its normal vendor software:
-  - Pimax Crystal / Crystal Super (VR4)
-  - StarVR One
-  - Varjo, through a supported camera path
-  - PlayStation VR2 through PSVR2Toolkit
-  - Pimax Dream Air / SE (XR5, beta)
-- A SRanipal installation and EyePrediction model you are entitled to use, unless using the bundled XR5 native model.
-- VRCFaceTracking and a compatible avatar for VRChat output.
+- A supported headset with its normal vendor software, and VRCFaceTracking with a compatible avatar for VRChat output.
 
-**Dream Air / SE (XR5):** new settings default to **XR5 native model** under **Tracking & device → XR5 tracking**. Existing SRanipal selections are kept; switch here if needed. The native model provides openness and EyeWide; Squeeze is not supported. No Python is needed. The older **SRanipal + image transform** path remains an option and requires SRanipal weights. Its separate XR5 EyeWide fitter is only available with that fallback. Safe Geometry Fit is not needed for the native model.
+**Settings → Setup** lists what your headset still needs, with one button per missing item: **Get** opens the vendor's page, **Find** searches for an installed SRanipal and saves it to your settings, and **Install** sets up the VRCFT module or the eyebrow training tools. The list checks again when you switch back to SRanibro, so you do not need to restart after installing something. On first launch SRanibro also looks for SRanipal on its own.
+
+| Headset | Needs, besides the ZIP |
+|---|---|
+| Pimax Crystal / Crystal Super (VR4) | SRanipal |
+| StarVR One | SRanipal |
+| Varjo, through a supported camera path | SRanipal |
+| PlayStation VR2 | SRanipal, plus PSVR2Toolkit and a running SteamVR session. The PlayStation VR2 App alone is not enough. |
+| Pimax Dream Air / SE (XR5, beta) | Nothing with the XR5 native model. SRanipal for the image-transform path. |
+
+SRanibro cannot include SRanipal. It comes free with **VIVE Console for SteamVR** on Steam; use a copy you are entitled to. Click **Install via Steam** in Settings → Setup and confirm in Steam; on Linux, first turn on Steam → Settings → Compatibility → Enable Steam Play for all other titles. SRanibro finds it automatically when you switch back. PSVR2Toolkit replaces Sony's SteamVR driver and its releases are pre-releases, so installing it is your call.
+
+**Python and PyTorch are not needed to run SRanibro.** They are only for training your own eyebrow model, and Setup can install them into the data folder.
+
+**Dream Air / SE (XR5):** new settings default to **XR5 native model** under **Tracking & device → XR5 tracking**. Existing SRanipal selections are kept; switch here if needed. The native model provides openness and EyeWide; Squeeze is not supported. The older **SRanipal + image transform** path remains an option and requires SRanipal weights. Its separate XR5 EyeWide fitter is only available with that fallback. Safe Geometry Fit is not needed for the native model.
 
 Complete the headset vendor's gaze calibration first. SRanibro's Recenter sets an eyelid reference; it is not the same as calibrating gaze in the vendor software.
-
-PSVR2 requires PSVR2Toolkit and a running SteamVR session. Installing the PlayStation VR2 App alone does not install the Toolkit functionality.
 
 ## 2. Download and extract
 
@@ -33,12 +38,12 @@ Download **`SRanibro-v0.1.11-beta-Windows.zip`** from the official release and e
 - `SRanibro.exe` — application
 - `eyebrow.bin` — generic eyebrow model
 - `SRanibro-VRCFT-module.zip` — VRCFT module
-- `models/` — XR5 native eyelid model
+- `models/` — XR5 native eyelid model (openness and EyeWide; no training needed)
 - `model-runtime/` — native model inference dependencies
 - `licenses/` — dependency notices
 - `README.txt` — quick instructions
 
-Keep `eyebrow.bin` beside the executable. If you have already selected a personal eyebrow model, that model takes priority.
+Keep `eyebrow.bin` beside the executable. SRanibro picks the eyebrow model in this order: the file selected in Settings (if it still exists), then your own trained model `brow_data\brow.bin` in the data folder, then the bundled `eyebrow.bin`. A trained model is used even when the setting is blank. To go back to the generic model, delete or rename `brow_data\brow.bin`, or select the bundled `eyebrow.bin` in Settings.
 
 Keep `models` and `model-runtime` beside the EXE, including when updating. A blank XR5 model selection uses the bundled model; a previously selected custom file is kept. Other eyelid paths need the SRanipal model separately. See "First launch" for setup instructions.
 
@@ -50,7 +55,14 @@ Before upgrading, keep a copy of your settings folder:
 %APPDATA%\SRanibro\
 ```
 
-Settings and logs normally live there. If a writable `sranibro.toml` exists beside the executable, SRanibro uses that folder instead (portable mode).
+### Data folder
+
+All settings, calibrations, eyebrow and EyeWide training data, trained models, recordings, backups and logs live in one per-user folder: `%APPDATA%\SRanibro\` on Windows, `~/.config/SRanibro/` on Linux (or `$XDG_CONFIG_HOME/SRanibro/`). Every install uses it, so switching or updating installs keeps your data. **Settings → Tracking → Models** shows the folder and has an **Open** button.
+
+- **Old portable installs.** If an EXE still has `sranibro*.toml` beside it, its settings and data folders are copied into the data folder the first time it starts (only if the folder beside the EXE is writable, since the old tomls are renamed there). Nothing already in the data folder is overwritten, and nothing is deleted. Afterwards the old tomls are renamed to `*.imported`. If something already in the data folder was kept, the log line says how many; the old file is still there as `*.imported`. If some data files fail to copy, the old tomls are still renamed and the import is not retried; the log line says how many failed and names the first error, and those files stay in the old folder for you to copy by hand. If one of the settings tomls itself cannot be copied or renamed, SRanibro shows the error and does not start, so that it cannot create default settings in its place; fix the cause and start it again.
+- **Absolute model paths** in imported settings keep pointing at the old folder. Once it is gone, the eyebrow and EyeWide models fall back to their copies in the data folder. A missing SRanipal model file falls back to the model in the SRanipal folder (the one set in Settings, else `SRanipal\` in the data folder), and a missing Python falls back to `.venv` inside the `vr_eyebrow` folder. Saved SRanipal and `vr_eyebrow` folder paths that no longer exist are cleared when SRanibro starts, so it looks for them again (SRanipal in the data folder and Steam, `vr_eyebrow` in the data folder). Neither folder is copied: before deleting the old folder, move `SRanipal\` and `vr_eyebrow\` into the data folder.
+- **SRanipal weights.** Put the licensed `SRanipal` folder into the data folder (`<data folder>\SRanipal\model\...`). With the SRanipal path blank in Settings, it is found automatically.
+- **Eyebrow training tools.** Press **Install** next to *Eyebrow training tools* in **Settings → Setup** (or **Install training tools** on the Full retrain card). It downloads the latest uv, Python 3.12, CPU PyTorch and the [vr_eyebrow](https://github.com/challenger0303/vr_eyebrow) project (MIT) into `<data folder>\vr_eyebrow` (about 260 MB download on Windows, 350 MB on Linux; about 1 GB on disk). **Update** reruns it to fetch the newest versions; your `.venv` is rebuilt, recordings are not touched. A `vr_eyebrow` folder chosen in Settings → Advanced is used as is and never overwritten.
 
 ## 3. Install the VRCFaceTracking module
 
@@ -60,7 +72,7 @@ Extract `SRanibro-VRCFT-module.zip` and create this folder:
 %APPDATA%\VRCFaceTracking\CustomLibs\4d4b786f-e496-4df9-9421-dae811edff06\
 ```
 
-Copy `SRanibro.dll`, `module.json` and `config.json` into it. Copy the contents, not the unopened ZIP.
+Copy `SRanibro.dll`, `module.json` and `config.json` into it. Copy the contents, not the unopened ZIP. Or press **Install** next to *VRCFT module* in **Settings → Setup**, which does this for you; to update the module after upgrading SRanibro, close VRCFT and press **Reinstall**.
 
 Start SRanibro, then start VRCFT. Its Eye Module should report `SRanibro`. The bundled module uses the eye-provider slot, leaving a separate facial tracker such as Vive Facial Tracker available.
 
@@ -164,9 +176,9 @@ Choose a mode under **BROW** on the dashboard:
 - **ESTIMATE:** use an independent eyebrow model. This is unavailable without a compatible loaded model. Python is not run during normal tracking.
 - **BROW L/R SYNC:** link or unlink the independent eyebrows.
 
-Try the included `eyebrow.bin` first. To adapt a model to yourself, record data in the Eyebrow section and use **Fit in app (no Python)**. This adapts an existing model.
+Try the included `eyebrow.bin` first. To adapt a model to yourself, record data in the Eyebrow section and use **Quick fit (recommended, no download)**. It always starts from the bundled model, so repeated fits do not drift.
 
-**Train & bake** uses an external `vr_eyebrow` project and Python environment for retraining. It is not required just to run the application or use the bundled model.
+**Full retrain (PyTorch, optional)** trains a new model with the `vr_eyebrow` project and Python; install both with **Settings → Setup → Eyebrow training tools → Install**. It is not required just to run the application or use the bundled model.
 
 For independent eyebrows in VRChat, check **VRChat eyebrow OSC → Send eyebrows directly to VRChat OSC** and its destination in the Eyebrow section. Avoid sending the same eyebrow parameters from multiple applications at once. The avatar also needs compatible parameters.
 
