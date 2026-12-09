@@ -242,9 +242,10 @@ fn brow_model_path_in(
 
 /// Fit-in-app backbone: the chosen model unless it is a previous personal fit (fitting on
 /// top of one drifts), else the bundled model.
-fn brow_base_model_path_in(explicit: Option<PathBuf>, base: &Path, exe_dir: Option<&Path>) -> Option<PathBuf> {
+fn brow_base_model_path_in(explicit: Option<PathBuf>, exe_dir: Option<&Path>) -> Option<PathBuf> {
+    // Any brow_data folder, so an imported old install's absolute path to its fit is skipped too.
     explicit
-        .filter(|p| p.is_file() && !p.starts_with(base.join("brow_data")))
+        .filter(|p| p.is_file() && !p.components().any(|c| c.as_os_str() == "brow_data"))
         .or_else(|| exe_dir.and_then(bundled_brow_model_path_in))
 }
 
@@ -1449,7 +1450,6 @@ impl Config {
     pub fn brow_base_model_path(&self) -> Option<PathBuf> {
         brow_base_model_path_in(
             nonempty(&self.assets.brow_model).map(PathBuf::from),
-            &base_dir(),
             exe_dir().as_deref(),
         )
     }
@@ -2270,14 +2270,17 @@ mod tests {
         let (base, exe) = (root.join("data"), root.join("exe"));
         let trained = base.join("brow_data/brow.bin");
         put(&trained, b"trained");
-        assert_eq!(brow_base_model_path_in(Some(trained.clone()), &base, Some(&exe)), None);
+        assert_eq!(brow_base_model_path_in(Some(trained.clone()), Some(&exe)), None);
         let bundled = exe.join("eyebrow.bin");
         put(&bundled, b"generic");
-        assert_eq!(brow_base_model_path_in(Some(trained), &base, Some(&exe)), Some(bundled.clone()));
+        assert_eq!(brow_base_model_path_in(Some(trained), Some(&exe)), Some(bundled.clone()));
         let chosen = root.join("mine/brow.bin");
         put(&chosen, b"chosen");
-        assert_eq!(brow_base_model_path_in(Some(chosen.clone()), &base, Some(&exe)), Some(chosen));
-        assert_eq!(brow_base_model_path_in(Some(root.join("gone.bin")), &base, Some(&exe)), Some(bundled));
+        assert_eq!(brow_base_model_path_in(Some(chosen.clone()), Some(&exe)), Some(chosen));
+        assert_eq!(brow_base_model_path_in(Some(root.join("gone.bin")), Some(&exe)), Some(bundled.clone()));
+        let old_install = root.join("old-portable/brow_data/brow.bin");
+        put(&old_install, b"old fit");
+        assert_eq!(brow_base_model_path_in(Some(old_install), Some(&exe)), Some(bundled));
         let _ = std::fs::remove_dir_all(root);
     }
 

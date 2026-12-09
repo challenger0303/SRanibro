@@ -16635,6 +16635,10 @@ impl App {
                     AssetFix::InstallVrcftModule => {
                         "Close VRCFaceTracking first: its module files will be replaced.".to_string()
                     }
+                    _ if self.setup_assets.iter().any(|a| a.fix == fix && a.present) => format!(
+                        "Overwrites the vr_eyebrow files in the data folder with the latest upstream and rebuilds its .venv with CPU PyTorch ({}). Local edits and a CUDA venv there are lost.",
+                        crate::setup_install::TRAINING_ENV_SIZE
+                    ),
                     _ => format!(
                         "Downloads the latest uv, Python 3.12, CPU PyTorch and vr_eyebrow ({}) into the data folder.",
                         crate::setup_install::TRAINING_ENV_SIZE
