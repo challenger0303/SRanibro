@@ -16575,6 +16575,9 @@ impl App {
         use crate::config::AssetFix;
         let searching = self.sranipal_discovery_job.is_some();
         let training = self.trainer.is_running();
+        // Update rewrites the venv, so a present install is offered it only in the data-folder copy.
+        let base = crate::config::base_dir();
+        let own_training_env = self.config.vr_eyebrow_dir_path().is_none_or(|p| p == base.join("vr_eyebrow"));
         let mut clicked = None;
         card().show(ui, |ui| {
             ui.set_width(cw - 2.0 * CARD_PAD);
@@ -16594,7 +16597,8 @@ impl App {
                     }
                     // Present installs keep their button so an upgrade can replace them.
                     if item.present
-                        && !matches!(item.fix, AssetFix::InstallVrcftModule | AssetFix::InstallTrainingEnv)
+                        && !(item.fix == AssetFix::InstallVrcftModule
+                            || item.fix == AssetFix::InstallTrainingEnv && own_training_env)
                     {
                         return;
                     }
@@ -16623,7 +16627,7 @@ impl App {
                     ui.label(label(&item.gates));
                 }
             }
-            if self.setup_assets.iter().all(|a| a.present) {
+            if self.setup_assets.iter().all(|a| a.present || !a.required) {
                 ui.label(label("Everything this headset needs is in place."));
             }
             if let Some(fix) = self.setup_confirm {

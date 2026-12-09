@@ -143,10 +143,6 @@ pub fn install_training_env(log: &JobLog, data: &Path, vr_eyebrow: &Path) -> Res
         log.run(&cmd(system_tool("curl"), &["-fsSL", "--retry", "2", "-o", &s(to), url]))
     };
 
-    // Outside .venv and before anything is replaced, so a step that fails or is killed still leaves it.
-    let marker = vr_eyebrow.join(TRAINING_INSTALL_MARKER);
-    std::fs::write(&marker, b"").map_err(|e| format!("{}: {e}", marker.display()))?;
-
     log.log("[setup] step 1/5: downloading uv");
     let url = format!("https://github.com/astral-sh/uv/releases/latest/download/{asset}");
     let archive = uv_dir.join(asset);
@@ -162,6 +158,10 @@ pub fn install_training_env(log: &JobLog, data: &Path, vr_eyebrow: &Path) -> Res
     } else {
         uv_dir.join("uv-x86_64-unknown-linux-gnu").join("uv")
     };
+
+    // Outside .venv and before anything is replaced, so a step that fails or is killed still leaves it.
+    let marker = vr_eyebrow.join(TRAINING_INSTALL_MARKER);
+    std::fs::write(&marker, b"").map_err(|e| format!("{}: {e}", marker.display()))?;
 
     // Only the data-folder copy is ours to refresh; a project folder chosen in Settings is left alone.
     if vr_eyebrow == data.join("vr_eyebrow") {
