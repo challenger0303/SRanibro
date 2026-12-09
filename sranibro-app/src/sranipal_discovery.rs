@@ -53,7 +53,7 @@ pub fn discover() -> Option<Found> {
 
     for root in user_search_roots() {
         if let Some(found) =
-            bounded_find(&root, USER_SEARCH_MAX_DEPTH, USER_SEARCH_MAX_DIRS).and_then(usable)
+            bounded_find(&root, USER_SEARCH_MAX_DEPTH, USER_SEARCH_MAX_DIRS, usable)
         {
             return Some(Found {
                 root: found,
@@ -210,8 +210,14 @@ fn user_search_roots() -> Vec<PathBuf> {
         .collect()
 }
 
-fn bounded_find(root: &Path, max_depth: usize, max_dirs: usize) -> Option<PathBuf> {
-    if let Some(found) = resolve(root) {
+/// Returns the first install that `accept` keeps; a rejected copy does not end the search.
+fn bounded_find(
+    root: &Path,
+    max_depth: usize,
+    max_dirs: usize,
+    accept: impl Fn(PathBuf) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    if let Some(found) = resolve(root).and_then(&accept) {
         return Some(found);
     }
     let mut queue = VecDeque::from([(root.to_path_buf(), 0usize)]);
@@ -222,7 +228,7 @@ fn bounded_find(root: &Path, max_depth: usize, max_dirs: usize) -> Option<PathBu
         }
         visited += 1;
         if dir.join(RUNTIME_EXE).is_file() || crate::config::model_path_in(&dir).is_file() {
-            if let Some(found) = resolve(&dir) {
+            if let Some(found) = resolve(&dir).and_then(&accept) {
                 return Some(found);
             }
         }
@@ -395,7 +401,19 @@ mod tests {
         std::fs::create_dir_all(root.join("model").join("EyePrediction")).unwrap();
         std::fs::write(root.join(RUNTIME_EXE), b"runtime").unwrap();
         std::fs::write(root.join(MODEL_REL), b"model").unwrap();
-        assert_eq!(bounded_find(&outer, 3, 32), Some(root));
+        assert_eq!(bounded_find(&outer, 3, 32, Some), Some(root));
+        let _ = std::fs::remove_dir_all(outer);
+    }
+
+    #[test]
+    fn bounded_search_skips_a_rejected_shallower_install() {
+        let outer = fixture();
+        let deeper = outer.join("a").join("b").join("SRanipal");
+        std::fs::create_dir_all(deeper.join("model").join("EyePrediction")).unwrap();
+        std::fs::write(deeper.join(RUNTIME_EXE), b"runtime").unwrap();
+        std::fs::write(deeper.join(MODEL_REL), b"model").unwrap();
+        let accept = |root: PathBuf| (root != outer).then_some(root);
+        assert_eq!(bounded_find(&outer, 4, 64, accept), Some(deeper));
         let _ = std::fs::remove_dir_all(outer);
     }
 
