@@ -2376,6 +2376,7 @@ struct App {
     setup_assets: Vec<crate::config::AssetStatus>,
     /// Last seen window focus; `None` until the first frame, which counts as gaining it.
     setup_focused: Option<bool>,
+    setup_check_job: Option<mpsc::Receiver<Vec<crate::config::AssetStatus>>>,
     /// Save and reload as soon as the running SRanipal search finds it.
     sranipal_apply_found: bool,
     /// The running search was started by a focus change, not a click: no "not found" message.
@@ -2551,6 +2552,7 @@ impl App {
             train_applied: false,
             setup_assets: Vec::new(),
             setup_focused: None,
+            setup_check_job: None,
             sranipal_apply_found: false,
             sranipal_quiet: false,
             setup_confirm: None,
@@ -16491,10 +16493,27 @@ impl App {
             Some(was) => focused && !was,
         };
         // Also when all were present: a new vr_eyebrow/train.py adds an item.
-        if !gained {
-            return;
+        if gained && self.setup_check_job.is_none() {
+            // Off the UI thread: the PSVR2 check probes every drive letter, and a slow mapped drive would freeze the window.
+            let (sender, receiver) = mpsc::channel();
+            let config = self.config.clone();
+            let device = crate::config::running_device_key(&self.config.hmd.device, &self.pipeline.device_key);
+            let context = ctx.clone();
+            std::thread::spawn(move || {
+                let _ = sender.send(config.check_assets_for(&device));
+                context.request_repaint();
+            });
+            self.setup_check_job = Some(receiver);
         }
-        self.setup_assets = self.setup_check();
+        match self.setup_check_job.as_ref().map(mpsc::Receiver::try_recv) {
+            Some(Ok(assets)) => self.setup_assets = assets,
+            Some(Err(mpsc::TryRecvError::Disconnected)) => {
+                self.setup_check_job = None;
+                return;
+            }
+            Some(Err(mpsc::TryRecvError::Empty)) | None => return,
+        }
+        self.setup_check_job = None;
         let sranipal_missing = self
             .setup_assets
             .iter()
@@ -17566,6 +17585,8 @@ impl App {
         }
         // Also after a failed reload: the settings changed even though tracking didn't start.
         self.setup_assets = self.setup_check();
+        // A focus check still running saw the old settings.
+        self.setup_check_job = None;
     }
 }
 
