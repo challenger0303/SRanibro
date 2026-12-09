@@ -16310,12 +16310,15 @@ impl App {
                 if needs_tools {
                     ui.horizontal_wrapped(|ui| {
                         if ui.button("Install training tools").clicked() {
-                            // The size is shown right here, so this click is the confirmation.
+                            // The size (or the overwrite warning) is shown right here, so this click is the confirmation.
                             let fix = crate::config::AssetFix::InstallTrainingEnv;
                             self.setup_confirm = Some(fix);
                             self.run_setup_fix(ui.ctx(), fix);
                         }
-                        ui.label(label(crate::setup_install::TRAINING_ENV_SIZE));
+                        match training_env_overwrite_warning() {
+                            Some(warning) => ui.label(egui::RichText::new(warning).size(11.0 * S).color(WARN)),
+                            None => ui.label(label(crate::setup_install::TRAINING_ENV_SIZE)),
+                        };
                     });
                 }
             }
@@ -16635,14 +16638,12 @@ impl App {
                     AssetFix::InstallVrcftModule => {
                         "Close VRCFaceTracking first: its module files will be replaced.".to_string()
                     }
-                    _ if self.setup_assets.iter().any(|a| a.fix == fix && a.present) => format!(
-                        "Overwrites the vr_eyebrow files in the data folder with the latest upstream and rebuilds its .venv with CPU PyTorch ({}). Local edits and a CUDA venv there are lost.",
-                        crate::setup_install::TRAINING_ENV_SIZE
-                    ),
-                    _ => format!(
-                        "Downloads the latest uv, Python 3.12, CPU PyTorch and vr_eyebrow ({}) into the data folder.",
-                        crate::setup_install::TRAINING_ENV_SIZE
-                    ),
+                    _ => training_env_overwrite_warning().unwrap_or_else(|| {
+                        format!(
+                            "Downloads the latest uv, Python 3.12, CPU PyTorch and vr_eyebrow ({}) into the data folder.",
+                            crate::setup_install::TRAINING_ENV_SIZE
+                        )
+                    }),
                 };
                 ui.add_space(SP2);
                 ui.label(egui::RichText::new(question).size(11.0 * S).color(WARN));
@@ -17649,6 +17650,16 @@ fn calibration_fit_inputs_equal(
             && frozen.endpoint_calibrated_unix == live.endpoint_calibrated_unix
     };
     eye_equal(frozen.left, live.left) && eye_equal(frozen.right, live.right)
+}
+
+/// Install replaces `<data>/vr_eyebrow` with upstream main; a copy the user put there is lost.
+fn training_env_overwrite_warning() -> Option<String> {
+    crate::config::base_dir().join("vr_eyebrow").join("train.py").is_file().then(|| {
+        format!(
+            "Overwrites the vr_eyebrow files in the data folder with the latest upstream and rebuilds its .venv with CPU PyTorch ({}). Local edits and a CUDA venv there are lost.",
+            crate::setup_install::TRAINING_ENV_SIZE
+        )
+    })
 }
 
 fn unified_session_id() -> u64 {
