@@ -16640,7 +16640,7 @@ impl App {
                     }
                     _ => training_env_overwrite_warning().unwrap_or_else(|| {
                         format!(
-                            "Downloads the latest uv, Python 3.12, CPU PyTorch and vr_eyebrow ({}) into the data folder.",
+                            "Downloads the latest uv, Python 3.12, CPU PyTorch and vr_eyebrow ({}) into the data folder. Settings → Advanced → Training tools then points at this new Python.",
                             crate::setup_install::TRAINING_ENV_SIZE
                         )
                     }),
@@ -17656,7 +17656,7 @@ fn calibration_fit_inputs_equal(
 fn training_env_overwrite_warning() -> Option<String> {
     crate::config::base_dir().join("vr_eyebrow").join("train.py").is_file().then(|| {
         format!(
-            "Overwrites the vr_eyebrow files in the data folder with the latest upstream and rebuilds its .venv with CPU PyTorch ({}). Local edits and a CUDA venv there are lost.",
+            "Overwrites the vr_eyebrow files in the data folder with the latest upstream and rebuilds its .venv with CPU PyTorch ({}). Local edits and a CUDA venv there are lost. Settings → Advanced → Training tools then points at this new Python.",
             crate::setup_install::TRAINING_ENV_SIZE
         )
     })
