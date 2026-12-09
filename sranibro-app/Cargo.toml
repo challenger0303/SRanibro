@@ -12,12 +12,12 @@ LegalCopyright = "Copyright © 2026 challenger0303"
 
 [features]
 default = ["external-eyelid-model"]
-external-eyelid-model = ["dep:serde_json", "dep:sha2", "dep:ort"]
+external-eyelid-model = ["dep:serde_json", "dep:ort"]
 psvr2-only = []
 xr5-only = []
 xr5-research-model = ["xr5-only"]
-research-synthetic-eye-lab = ["dep:serde_json", "dep:sha2"]
-xr5-model-service-client = ["dep:serde_json", "dep:sha2"]
+research-synthetic-eye-lab = ["dep:serde_json"]
+xr5-model-service-client = ["dep:serde_json"]
 
 [[bin]]
 name = "synthetic-eye-lab"
@@ -74,7 +74,7 @@ bytemuck = "1"
 pollster = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", optional = true }
-sha2 = { version = "0.10", optional = true }
+sha2 = "0.10"
 toml = "0.8"
 hmac = "0.12"
 md-5 = "0.10"

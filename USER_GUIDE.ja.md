@@ -11,20 +11,25 @@ SRanibroは、対応VR HMDのアイカメラ映像を使い、まぶた・見開
 ## 1. 必要なもの
 
 - Windows 10 / 11 x64
-- 対応HMDとメーカーの通常ソフトウェア
-  - Pimax Crystal / Crystal Super（VR4）
-  - StarVR One
-  - Varjo（対応カメラ経路）
-  - PlayStation VR2（PSVR2Toolkit経由）
-  - Pimax Dream Air / SE（XR5、ベータ対応）
-- 利用できるSRanipalインストールとEyePredictionモデル（同梱のXR5専用モデルを使う場合は不要）
-- VRChatへ送る場合は、VRCFaceTrackingと対応アバター
+- 対応HMDとメーカーの通常ソフトウェア。VRChatへ送る場合は、VRCFaceTrackingと対応アバター
 
-**Dream Air / SE（XR5）**の新規設定は、**Tracking & device → XR5 tracking → XR5 native model**が標準です。既存のSRanipal選択は保持するので、変更したい場合はここで切り替えてください。開閉とEyeWideに対応し、Squeezeは未対応です。Pythonは不要です。従来の**SRanipal + image transform**も選べますが、そちらはSRanipalモデルが必要です。旧XR5 EyeWideの学習項目は、そのフォールバック使用時だけ表示します。専用モデルではSafe Geometry Fitは不要です。
+**Settings → Setup**に、使用中のHMDでまだ足りないものが一覧表示され、項目ごとにボタンが出ます。**Get**は配布元のページを開き、**Find**はインストール済みのSRanipalを探して設定に保存し、**Install**はVRCFTモジュールまたはまゆ学習用ツールを導入します。別のウィンドウでインストールしてSRanibroに戻ると一覧が再確認されるので、再起動は不要です。初回起動時はSRanipalも自動で探します。
+
+| HMD | ZIP以外に必要なもの |
+|---|---|
+| Pimax Crystal / Crystal Super（VR4） | SRanipal |
+| StarVR One | SRanipal |
+| Varjo（対応カメラ経路） | SRanipal |
+| PlayStation VR2 | SRanipal、PSVR2Toolkit、起動中のSteamVR。PlayStation VR2 Appだけでは動きません。 |
+| Pimax Dream Air / SE（XR5、ベータ） | XR5専用モデルなら不要。image transform経路ではSRanipal。 |
+
+SRanipalはSRanibroに同梱できません。Steamの**VIVE Console for SteamVR**に無料で含まれているので、利用権のあるものを使ってください。**Settings → Setup**で**Install via Steam**をクリックし、Steamで確定してください。Linuxでは先にSteam → 設定 → 互換性 → 「他のすべてのタイトルでSteam Playを有効化」をオンにしてください。SRanibroに戻ると自動で見つかります。PSVR2ToolkitはSonyのSteamVRドライバーを置き換え、リリースはプレリリース版です。導入するかはご自身で判断してください。
+
+**SRanibroの実行にPythonとPyTorchは不要です。**自分のまゆモデルを学習する場合だけ必要で、Setupからデータフォルダーに導入できます。
+
+**Dream Air / SE（XR5）**の新規設定は、**Tracking & device → XR5 tracking → XR5 native model**が標準です。既存のSRanipal選択は保持するので、変更したい場合はここで切り替えてください。開閉とEyeWideに対応し、Squeezeは未対応です。従来の**SRanipal + image transform**も選べますが、そちらはSRanipalモデルが必要です。旧XR5 EyeWideの学習項目は、そのフォールバック使用時だけ表示します。専用モデルではSafe Geometry Fitは不要です。
 
 先にメーカー側の視線キャリブレーションを済ませてください。SRanibroのRecenterはまぶたの基準を合わせる操作で、メーカー側の視線キャリブレーションとは別です。
-
-PSVR2は、PSVR2Toolkitを導入してSteamVRを起動しておく必要があります。PlayStation VR2 Appだけをインストールした状態では、Toolkitの機能は利用できません。
 
 ## 2. ダウンロードと配置
 
@@ -38,7 +43,7 @@ PSVR2は、PSVR2Toolkitを導入してSteamVRを起動しておく必要があ�
 - `licenses/` — 依存ライブラリのライセンス表記
 - `README.txt` — 簡単な案内
 
-`eyebrow.bin`はexeと同じフォルダーに置いてください。個人用の眉モデルが選択済みなら、そちらが優先されます。
+`eyebrow.bin`はexeと同じフォルダーに置いてください。眉モデルは次の順で選ばれます：Settingsで選択したファイル（存在する場合）、データフォルダー内の自分で学習したモデル`brow_data\brow.bin`、同梱の`eyebrow.bin`。設定が空欄でも、学習済みモデルがあればそちらを使います。汎用モデルに戻すには、`brow_data\brow.bin`を削除するか名前を変えるか、Settingsで同梱の`eyebrow.bin`を選択してください。
 
 更新時も`models`と`model-runtime`をexeと一緒に配置してください。XR5モデルの選択が空欄なら同梱モデルを使い、選択済みの個人ファイルはそのまま保持します。他のまぶた処理ではSRanipalモデルが別途必要です。指定方法は「最初の起動」を参照してください。
 
@@ -50,7 +55,14 @@ exeは未署名のため、SmartScreenの警告が出る場合があります。
 %APPDATA%\SRanibro\
 ```
 
-通常の設定・ログはここに保存されます。ただし、exeの横に書き込み可能な`sranibro.toml`がある場合は、そのフォルダーを使うポータブル動作になります。
+### データフォルダー
+
+設定、キャリブレーション、眉とEyeWideの学習データ、学習済みモデル、録画、バックアップ、ログは、すべてユーザーごとの1つのフォルダーに保存されます。Windowsでは`%APPDATA%\SRanibro\`、Linuxでは`~/.config/SRanibro/`（または`$XDG_CONFIG_HOME/SRanibro/`）です。どのインストールも同じフォルダーを使うため、インストール先を変えたり更新したりしてもデータは引き継がれます。**Settings → Tracking → Models**にフォルダーの場所が表示され、**Open**ボタンで開けます。
+
+- **旧ポータブル版。** exeの横に`sranibro*.toml`が残っている場合、初回起動時にその設定とデータフォルダーがデータフォルダーへコピーされます（古いtomlの名前をその場で変えるため、exeのあるフォルダーが書き込み可能な場合のみ）。データフォルダーにすでにあるものは上書きせず、何も削除しません。コピー後、古いtomlは`*.imported`に名前が変わります。データフォルダー側のファイルを残した場合は、その件数がログに出ます。古いファイルは`*.imported`として残っています。コピーできなかったデータファイルがあっても古いtomlの名前は変わり、インポートは再試行しません。ログには失敗した件数と最初のエラーが出ます。そのファイルは古いフォルダーに残っているので、手動でコピーしてください。設定のtoml自体をコピーまたは名前変更できない場合は、代わりに初期設定を作ってしまわないよう、エラーを表示して起動しません。原因を直してから再度起動してください。
+- **インポートした設定の絶対パス**は、古いフォルダーを指したままです。古いフォルダーがなくなると、眉とEyeWideのモデルはデータフォルダー内のコピーを使います。SRanipalモデルのファイルが見つからない場合はSRanipalフォルダー（Settingsで指定したフォルダー、なければデータフォルダー内の`SRanipal\`）のモデルを、Pythonが見つからない場合は`vr_eyebrow`フォルダー内の`.venv`を使います。保存されたSRanipalと`vr_eyebrow`のフォルダーのパスは、そのフォルダーがなくなっていれば起動時に消去され、改めて探します（SRanipalはデータフォルダーとSteam、`vr_eyebrow`はデータフォルダー）。どちらのフォルダーもコピーされません。古いフォルダーを削除する前に、`SRanipal\`と`vr_eyebrow\`をデータフォルダーへ移してください。
+- **SRanipalモデル。** 利用権のある`SRanipal`フォルダーをデータフォルダーに入れてください（`<データフォルダー>\SRanipal\model\...`）。SettingsのSRanipalのパスが空欄なら自動で見つかります。
+- **まゆ学習用ツール。** `vr_eyebrow`プロジェクトをデータフォルダーに入れ（`<データフォルダー>\vr_eyebrow\train.py`）、そこにPython環境を作ります：`python -m venv .venv`の後、`.venv\Scripts\pip install torch ...`（Linuxでは`.venv/bin/pip`）。Training toolsの欄が空欄なら、Train & bakeが両方を自動で見つけます。venvはその場所で作ってください。別の場所からコピーしたvenvは動きません。または、`train.py`を置いた後に**Settings → Setup**の*Eyebrow training tools*にある**Install**を押すと、uv、Python 3.12、CPU版PyTorch（Windowsで約140 MB、Linuxで200 MB以上）をダウンロードして`.venv`を作ります。
 
 ## 3. VRCFaceTrackingモジュールの導入
 
@@ -60,7 +72,7 @@ exeは未署名のため、SmartScreenの警告が出る場合があります。
 %APPDATA%\VRCFaceTracking\CustomLibs\4d4b786f-e496-4df9-9421-dae811edff06\
 ```
 
-その中へ`SRanibro.dll`、`module.json`、`config.json`の3ファイルを入れます。ZIPをそのまま置くのではなく、中身をコピーしてください。
+その中へ`SRanibro.dll`、`module.json`、`config.json`の3ファイルを入れます。ZIPをそのまま置くのではなく、中身をコピーしてください。**Settings → Setup**の*VRCFT module*にある**Install**を押すと、この作業を自動で行います。SRanibroを更新した後は、VRCFTを閉じてから**Reinstall**を押すとモジュールも更新されます。
 
 SRanibroを起動してからVRCFTを起動し、Eye Moduleに`SRanibro`が表示されることを確認します。同梱モジュールは目用の枠を使うため、Vive Facial Trackerなど別の顔トラッカーと併用できます。
 

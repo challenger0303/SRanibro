@@ -13,6 +13,8 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 #[cfg(windows)]
+use std::os::windows::process::CommandExt;
+#[cfg(windows)]
 use std::process::Command;
 use std::ptr;
 
@@ -261,16 +263,9 @@ pub struct Psvr2Capi {
 
 impl Psvr2Capi {
     pub fn load() -> io::Result<Self> {
-        #[cfg(windows)]
-        let candidates = capi_candidates();
+        let candidates = load_candidates();
         #[cfg(target_os = "linux")]
         let explicit_override = std::env::var_os("PSVR2_TOOLKIT_CAPI");
-        #[cfg(target_os = "linux")]
-        let candidates = explicit_override
-            .as_ref()
-            .map_or_else(capi_candidates, |value| {
-                capi_paths_from_hint(PathBuf::from(value))
-            });
         let mut load_errors = Vec::new();
         for path in &candidates {
             if !path.is_file() {
@@ -519,6 +514,20 @@ fn capi_install_hint() -> &'static str {
     }
 }
 
+/// First PSVR2Toolkit CAPI file on disk, from the same search `load` uses.
+pub fn find() -> Option<PathBuf> {
+    load_candidates().into_iter().find(|path| path.is_file())
+}
+
+/// On Linux an explicit PSVR2_TOOLKIT_CAPI replaces automatic discovery.
+fn load_candidates() -> Vec<PathBuf> {
+    #[cfg(target_os = "linux")]
+    if let Some(value) = std::env::var_os("PSVR2_TOOLKIT_CAPI") {
+        return capi_paths_from_hint(PathBuf::from(value));
+    }
+    capi_candidates()
+}
+
 fn capi_candidates() -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
@@ -737,7 +746,7 @@ fn openvr_registered_paths() -> Vec<PathBuf> {
         .collect()
 }
 
-fn steam_library_roots() -> Vec<PathBuf> {
+pub(crate) fn steam_library_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
     let mut seen = HashSet::new();
 
@@ -819,6 +828,8 @@ fn linux_steam_roots(home: Option<&Path>, data: Option<&Path>) -> Vec<PathBuf> {
             ".steam/steam",
             ".steam/root",
             ".steam/debian-installation",
+            ".var/app/com.valvesoftware.Steam/.local/share/Steam",
+            "snap/steam/common/.local/share/Steam",
         ] {
             roots.push(home.join(relative));
         }
@@ -845,6 +856,7 @@ fn steam_registry_roots() -> Vec<PathBuf> {
     for (key, value) in queries {
         let Ok(output) = Command::new(&reg)
             .args(["query", key, "/v", value])
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW: find() runs from the windowed UI
             .output()
         else {
             continue;
