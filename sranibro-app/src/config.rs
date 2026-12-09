@@ -2514,9 +2514,11 @@ mod tests {
     fn linux_xr5_readiness_uses_its_native_assets_and_camera_only_needs_none() {
         let mut config = Config::default();
         let assets = config.check_assets();
-        assert_eq!(assets.len(), 2);
+        assert_eq!(assets.len(), 3);
         assert_eq!(assets[0].label, "XR5 eyelid model");
         assert_eq!(assets[1].label, "XR5 model runtime");
+        assert_eq!(assets[2].label, "Eyebrow training tools");
+        assert!(!assets[2].required);
         config.ui.inference_enabled = false;
         assert!(config.missing_required().is_empty());
     }
